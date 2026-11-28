@@ -94,7 +94,7 @@ Paste one row per Codex task, two or three a day; each becomes one PR. Effort is
 | 2 | Telegram bot reusing the detector | Build | Cloud | Medium |
 | 2 | Guardian linking and high-risk alert | Build | Cloud | Medium |
 | 2 | Aftermath checklist per scam type | Build | Cloud | Low |
-| 3 | Assemble labelled eval set from public data plus 50 hand-checked recent scams | Test | Cloud | Medium |
+| 3 | Assemble labelled eval set from public datasets plus synthetic recent-style scams and look-alike legit messages, each row tagged by source | Test | Cloud | Medium |
 | 3 | Eval script: precision and recall per scam type, report as Markdown | Test | Cloud | Medium |
 | 3 | Investigate the worst false positives and fix | Test | CLI | High |
 | 3 | Run Codex review on all open PRs; fix findings | Review | Review bot | Low |
@@ -103,7 +103,7 @@ Paste one row per Codex task, two or three a day; each becomes one PR. Effort is
 | 4 | Compile the evidence pack from the log | Automate | Cloud | Low |
 | 4 | README polish, demo GIF, architecture diagram | Deploy | Cloud | Low |
 
-You only label the hand-checked scams yourself; that is the one task worth an hour of your time.
+Optional: spend 10 minutes skimming 20 random rows of the eval set to catch wrong labels.
 
 ## Evidence log and daily routine
 
@@ -129,7 +129,7 @@ The deadline is one month from your workshop date; submit through the official f
 | Risk | Fallback |
 | --- | --- |
 | Free-tier LLM rate limits | Rules-only mode when the LLM is unavailable; cache verdicts for repeated messages; throttle eval runs |
-| Weak or old labelled data | Report scores per source honestly; the hand-checked recent set carries the headline number |
+| Weak or old labelled data | Report scores per source (public vs synthetic) honestly |
 | False positives on real bank messages | Track them in the eval; tune thresholds before launch |
 | Telegram bot hosting sleeps on free tier | Webhook mode on the same host as the web app |
 | Messages are private data | Store nothing by default; say so in the UI |
