@@ -46,6 +46,7 @@ Every `quote` must be an exact substring of the input. Never claim certainty; us
 - Keep the web page dependency-free; no frameworks or build step.
 - If an eval score drops by more than 5 points, say so in the PR description.
 - In each PR description, add the stage, what changed, and how it was tested.
+- Every PR description must include `Closes #<issue>` for its task when one exists.
 - Eval data comes from public labelled datasets plus synthetic recent-style scams. Mark every row with a `source` column (`public:<dataset>` or `synthetic`) and report scores separately for each source. Never present synthetic results as real-world accuracy.
 
 ## Evidence log (required on every task)
