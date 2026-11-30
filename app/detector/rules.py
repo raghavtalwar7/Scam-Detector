@@ -18,13 +18,17 @@ def url_findings(message: str) -> list[tuple[Evidence, float, Tactic]]:
             host = (parsed.hostname or "").rstrip(".")
         except ValueError:
             continue
-        if host not in LOOKALIKES and host not in SHORTENERS:
+        lookalike = next(
+            (domain for domain in LOOKALIKES if host == domain or host.endswith(f".{domain}")),
+            None,
+        )
+        if lookalike is None and host not in SHORTENERS:
             continue
         original_host = parsed.netloc.rsplit("@", 1)[-1].split(":", 1)[0].rstrip(".")
-        official = LOOKALIKES.get(host)
-        if official:
+        if lookalike is not None:
+            official = LOOKALIKES[lookalike]
             findings.append((
-                Evidence(check="lookalike_domain", detail=f"{host} resembles {official}."),
+                Evidence(check="lookalike_domain", detail=f"{lookalike} resembles {official}."),
                 0.80,
                 Tactic(name="lookalike_link", quote=original_host, why=f"This address resembles {official}."),
             ))

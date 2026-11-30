@@ -69,11 +69,28 @@ def test_lookalike_rule_overrides_reassuring_model(client_and_provider):
     assert result["tactics"][0]["quote"] == "PayPa1.com"
 
 
-def test_official_and_unrelated_suffix_do_not_trigger_rule(client_and_provider):
+@pytest.mark.parametrize("host", ["www.PayPa1.com", "login.secure.paypa1.com"])
+@pytest.mark.parametrize("model_available", [True, False])
+def test_lookalike_subdomains_keep_original_host_quote(client_and_provider, host, model_available):
+    client, provider = client_and_provider
+    if model_available:
+        provider.return_value = assessment("likely_safe")
+    else:
+        provider.side_effect = httpx.ReadTimeout("timeout")
+
+    result = client.post("/check", json={"message": f"Go to https://{host}/login."}).json()
+    assert (result["verdict"], result["score"]) == ("likely_scam", 0.80)
+    assert result["evidence"] == [{"check": "lookalike_domain", "detail": "paypa1.com resembles paypal.com."}]
+    assert result["tactics"][0]["quote"] == host
+
+
+@pytest.mark.parametrize("host", ["www.paypal.com", "paypa1.com.example", "notpaypa1.com"])
+def test_official_and_unrelated_hosts_do_not_trigger_rule(client_and_provider, host):
     client, provider = client_and_provider
     provider.return_value = assessment("likely_safe")
-    message = "https://www.paypal.com/ and https://paypa1.com.example/"
-    assert client.post("/check", json={"message": message}).json()["evidence"] == []
+    result = client.post("/check", json={"message": f"See https://{host}/"}).json()
+    assert result["verdict"] == "likely_safe"
+    assert result["evidence"] == []
 
 
 def test_overlapping_cues_cannot_corroborate(client_and_provider):
