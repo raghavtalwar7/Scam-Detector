@@ -92,9 +92,10 @@ jobs:
             fi
             url=$(gh pr list --head "$REPORT_BRANCH" --base "$BASE_BRANCH" --state all --limit 1 --json url --jq '.[0].url // empty')
             if [[ -z "$url" ]]; then
+              body=$(python -m eval.weekly pr-body "$WEEK" "$REPORTS")
               url=$(gh pr create --head "$REPORT_BRANCH" --base "$BASE_BRANCH" \
                 --title "[Automate] Publish weekly phishing evaluation for $WEEK" \
-                --body "Automate stage. Generated the $WEEK report by running the detector in rules-only mode on the labelled sample and fresh feed messages. This scheduled workflow has no Codex task header, so model, effort, and reason are recorded as unknown in the evidence log.")
+                --body "$body")
             fi
           fi
           echo "url=$url" >> "$GITHUB_OUTPUT"

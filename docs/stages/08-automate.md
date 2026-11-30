@@ -13,7 +13,7 @@ Each report PR appends one row to `docs/evidence-log.md` using the report week. 
 
 ## Recall regression alerts
 
-The alert compares strict recall on the labelled sample with the report for the Monday exactly seven days earlier on the default branch. Strict recall is the share of scam-labelled rows that received `likely_scam`. The comparison uses the exact counts in each Markdown report. It opens an issue for a drop greater than 5 percentage points. A drop of exactly 5 points produces no issue.
+The workflow compares strict recall on the labelled sample with the report for the Monday exactly seven days earlier on the default branch. Strict recall is the share of scam-labelled rows that received `likely_scam`. The comparison uses the exact counts in each Markdown report. A drop greater than 5 percentage points appears in the generated PR description and triggers an issue.
 
 The first report establishes a baseline. A missing previous-week report or a change in the sampled rows skips the comparison. Only one alert is filed per week. The fresh-feed results show how the rules handle a changing set of URLs in generated messages. Use the labelled sample for regression comparisons and keep public and synthetic results separate when interpreting the report.
 

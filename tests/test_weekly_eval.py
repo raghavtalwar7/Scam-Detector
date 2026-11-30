@@ -33,8 +33,10 @@ def test_alert_uses_strict_percentage_point_threshold(tmp_path, monkeypatch, pre
     gh = Mock(return_value=CompletedProcess([], 0, stdout="[]"))
     monkeypatch.setattr(weekly.subprocess, "run", gh)
 
+    pr_body = weekly.report_pr_body(tmp_path, WEEK)
     weekly.open_alert(tmp_path, WEEK, REPORT_URL)
 
+    assert "Automate stage" in pr_body
     if creates_issue:
         assert gh.call_count == 2
         assert gh.call_args_list[0].args[0][:3] == ["gh", "issue", "list"]
@@ -42,8 +44,11 @@ def test_alert_uses_strict_percentage_point_threshold(tmp_path, monkeypatch, pre
             "gh", "issue", "create", "--title", f"Weekly phishing recall regression for {WEEK}", "--body-file", "-",
         ]
         body = gh.call_args.kwargs["input"]
+        summary, _, _ = body.partition("\n\n[Weekly report]")
+        assert f"## Recall regression\n\n{summary}" in pr_body
         assert all(text in body for text in ("6.00 percentage points", "72/100", "66/100", REPORT_URL))
     else:
+        assert "Recall regression" not in pr_body
         gh.assert_not_called()
 
 
@@ -52,6 +57,7 @@ def test_missing_or_changed_baseline_skips_comparison(tmp_path, days_ago, sample
     save_recall(tmp_path, WEEK - timedelta(days=days_ago), 100, sample=sample)
     save_recall(tmp_path, WEEK, 0)
     assert weekly.recall_drop(tmp_path, WEEK) is None
+    assert "Recall regression" not in weekly.report_pr_body(tmp_path, WEEK)
 
 
 def test_existing_alert_is_not_duplicated(tmp_path, monkeypatch):

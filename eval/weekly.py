@@ -133,11 +133,33 @@ def recall_drop(reports: Path, week: date) -> tuple[Recall, Recall] | None:
     return None
 
 
-def open_alert(reports: Path, week: date, report_url: str) -> None:
+def regression_summary(reports: Path, week: date) -> str | None:
     if (regression := recall_drop(reports, week)) is None:
+        return None
+    previous, current = regression
+    drop = float(previous.value - current.value) * 100
+    return (
+        f"Strict rules-only recall fell by {drop:.2f} percentage points on the same labelled sample.\n\n"
+        f"- {week - timedelta(days=7)} · {float(previous.value):.2%} ({previous.hits}/{previous.total})\n"
+        f"- {week} · {float(current.value):.2%} ({current.hits}/{current.total})"
+    )
+
+
+def report_pr_body(reports: Path, week: date) -> str:
+    body = (
+        f"Automate stage. Generated the {week} report by running the detector in rules-only mode "
+        "on the labelled sample and fresh feed messages. This scheduled workflow has no Codex task header, "
+        "so model, effort, and reason are recorded as unknown in the evidence log."
+    )
+    if summary := regression_summary(reports, week):
+        body += f"\n\n## Recall regression\n\n{summary}"
+    return body
+
+
+def open_alert(reports: Path, week: date, report_url: str) -> None:
+    if (summary := regression_summary(reports, week)) is None:
         print("No comparable recall drop above 5 percentage points.")
         return
-    previous, current = regression
     title = f"Weekly phishing recall regression for {week}"
     found = subprocess.run(
         ["gh", "issue", "list", "--state", "all", "--search", f'"{title}" in:title', "--json", "title"],
@@ -146,13 +168,7 @@ def open_alert(reports: Path, week: date, report_url: str) -> None:
     if any(issue["title"] == title for issue in json.loads(found.stdout)):
         print("The recall issue already exists for this week.")
         return
-    drop = float(previous.value - current.value) * 100
-    body = (
-        f"Strict rules-only recall fell by {drop:.2f} percentage points on the same labelled sample.\n\n"
-        f"- {week - timedelta(days=7)} · {float(previous.value):.2%} ({previous.hits}/{previous.total})\n"
-        f"- {week} · {float(current.value):.2%} ({current.hits}/{current.total})\n\n"
-        f"[Weekly report]({report_url})\n"
-    )
+    body = f"{summary}\n\n[Weekly report]({report_url})\n"
     subprocess.run(["gh", "issue", "create", "--title", title, "--body-file", "-"], check=True, input=body, text=True)
 
 
@@ -170,6 +186,9 @@ def main() -> None:
     evidence = commands.add_parser("record-evidence")
     evidence.add_argument("week", type=date.fromisoformat)
     evidence.add_argument("log", type=Path)
+    pr_body = commands.add_parser("pr-body")
+    pr_body.add_argument("week", type=date.fromisoformat)
+    pr_body.add_argument("reports", type=Path)
     alert = commands.add_parser("alert")
     alert.add_argument("week", type=date.fromisoformat)
     alert.add_argument("reports", type=Path)
@@ -181,6 +200,8 @@ def main() -> None:
         assemble(args.week, args.labelled_report, args.feed_report, args.output)
     elif args.command == "record-evidence":
         append_evidence(args.week, args.log)
+    elif args.command == "pr-body":
+        print(report_pr_body(args.reports, args.week))
     else:
         open_alert(args.reports, args.week, args.report_url)
 
