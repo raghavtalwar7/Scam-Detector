@@ -1,4 +1,5 @@
 import os
+from collections import OrderedDict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -13,6 +14,7 @@ from app.bot import router as telegram_router
 from app.detector.contract import CheckRequest, CheckResponse
 from app.detector.llm import configured_assessor
 from app.detector.merge import detect
+from app.guardians import GuardianStore
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -22,6 +24,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     load_dotenv(ROOT / ".env")
     app.state.assessor = configured_assessor()
     app.state.telegram_webhook_secret = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
+    app.state.telegram_bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    app.state.guardians = GuardianStore(Path(os.getenv("GUARDIAN_DB_PATH") or ROOT / "guardians.sqlite3"))
+    app.state.alerted_updates = OrderedDict()
     yield
 
 

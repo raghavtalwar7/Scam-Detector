@@ -1,4 +1,9 @@
-from unittest.mock import AsyncMock
+import json
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from io import BytesIO
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -6,32 +11,37 @@ from fastapi.testclient import TestClient
 
 from app import api, bot
 from app.detector.llm import Assessor, RawAssessment
+from app.guardians import GuardianStore
 
 SECRET_HEADER = "X-Telegram-Bot-Api-Secret-Token"
 SECRET = "test-webhook-secret"
 WEBHOOK = "/telegram/webhook"
 CHAT_ID = 123456789
+GUARDIAN_ID = 987654321
 
 
 @pytest.fixture
-def telegram(monkeypatch):
+def telegram(monkeypatch, tmp_path):
     monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", SECRET)
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setenv("GUARDIAN_DB_PATH", str(tmp_path / "guardians.sqlite3"))
+    monkeypatch.setattr(bot, "urlopen", Mock(side_effect=AssertionError("Unexpected Telegram API call")))
     provider = AsyncMock(return_value=RawAssessment(verdict="likely_safe", scam_type="unknown", tactics=[]))
     monkeypatch.setattr(api, "configured_assessor", lambda: Assessor(provider))
     with TestClient(api.app) as client:
         yield client, provider
 
 
-def deliver(client, **message):
+def deliver(client, *, chat_id=CHAT_ID, chat_type="private", update_id=1, **message):
     response = client.post(
         WEBHOOK,
         headers={SECRET_HEADER: SECRET},
-        json={"update_id": 1, "message": {"chat": {"id": CHAT_ID}, **message}},
+        json={"update_id": update_id, "message": {"chat": {"id": chat_id, "type": chat_type}, **message}},
     )
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     reply = response.json()
-    assert reply == {"method": "sendMessage", "chat_id": CHAT_ID, "text": reply["text"]}
+    assert reply == {"method": "sendMessage", "chat_id": chat_id, "text": reply["text"]}
     return reply["text"]
 
 
@@ -53,6 +63,7 @@ def test_forwarded_and_pasted_text_share_web_detector(telegram, monkeypatch, cap
     payload = detector.await_args.args[0]
     assert (payload.message, payload.sender) == (message, sender)
     assert web_result["verdict"] == "likely_scam"
+    assert "scam_type" not in web_result
     assert reply.startswith("Likely a scam\n")
     assert "Uses a link that looks like a real website" in reply
     assert all(step in reply for step in web_result["next_steps"])
@@ -146,3 +157,138 @@ def test_webhook_is_disabled_without_secret(monkeypatch):
     with TestClient(api.app) as client:
         assert client.post(WEBHOOK, headers={SECRET_HEADER: SECRET}, json={}).status_code == 503
         assert client.get("/health").status_code == 200
+
+
+def invite(client):
+    return deliver(client, text="/guardian").split("/link ")[1].split()[0]
+
+
+def link_guardian(client):
+    code = invite(client)
+    reply = deliver(client, chat_id=GUARDIAN_ID, text=f"/link {code}")
+    assert "linked as a guardian" in reply
+    return code
+
+
+def test_invite_is_private_one_time_and_replaced_by_new_code(telegram):
+    client, provider = telegram
+    stale = invite(client)
+    code = invite(client)
+    assert stale != code
+    assert "can't be used" in deliver(client, chat_id=GUARDIAN_ID, text=f"/link {stale}")
+    assert "can't be used" in deliver(client, text=f"/link {code}")
+    assert "private chat" in deliver(client, chat_id=-100, chat_type="group", text=f"/link {code}")
+    assert "private chat" in deliver(client, chat_id=-100, chat_type="group", text="/guardian")
+    assert "linked as a guardian" in deliver(client, chat_id=GUARDIAN_ID, text=f"/link {code}")
+    assert "can't be used" in deliver(client, chat_id=GUARDIAN_ID + 1, text=f"/link {code}")
+    assert "already linked" in deliver(client, text="/guardian")
+    provider.assert_not_awaited()
+    bot.urlopen.assert_not_called()
+
+
+def test_forwarded_link_command_does_not_redeem_or_share_code(telegram):
+    client, provider = telegram
+    code = invite(client)
+    text = f"/link {code}"
+    reply = deliver(client, chat_id=GUARDIAN_ID, text=text, forward_origin={"type": "hidden_user"})
+    assert "Type the guardian command directly" in reply
+    provider.assert_not_awaited()
+    assert "linked as a guardian" in deliver(client, chat_id=GUARDIAN_ID, text=text)
+
+
+def test_alert_uses_only_first_name_and_scam_type_and_keeps_text_out_of_storage(telegram, caplog):
+    client, provider = telegram
+    code = link_guardian(client)
+    provider.return_value = RawAssessment(verdict="likely_scam", scam_type="bank", tactics=[
+        {"name": "urgency", "quote": "Act now"},
+        {"name": "sensitive_information_request", "quote": "Send your PIN"},
+    ])
+    bot.urlopen.side_effect = lambda *_args, **_kwargs: BytesIO(b'{"ok": true}')
+    message = {
+        "text": "Act now! Send your PIN. Private case ref 1xt9q.",
+        "from": {"first_name": "Ava", "last_name": "Private surname"},
+        "forward_origin": {"type": "user", "sender_user": {"first_name": "Original sender"}},
+    }
+    for _ in range(2):
+        assert deliver(client, update_id=42, **message).startswith("Likely a scam\n")
+
+    bot.urlopen.assert_called_once()
+    request = bot.urlopen.call_args.args[0]
+    assert request.full_url == "https://api.telegram.org/bottest-bot-token/sendMessage"
+    assert json.loads(request.data) == {
+        "chat_id": GUARDIAN_ID,
+        "text": "Ava received a likely scam (bank). You may want to check in.",
+        "link_preview_options": {"is_disabled": True},
+    }
+    path = client.app.state.guardians.path
+    with closing(sqlite3.connect(path)) as db:
+        assert [column[1] for column in db.execute("PRAGMA table_info(guardians)")] == [
+            "user_id", "guardian_id", "code",
+        ]
+        assert db.execute("SELECT * FROM guardians").fetchall() == [(CHAT_ID, GUARDIAN_ID, None)]
+    for private in (message["text"], "1xt9q", "Send your PIN", "Original sender", "Private surname", code):
+        assert private.encode() not in path.read_bytes()
+        assert private not in caplog.text
+
+
+@pytest.mark.parametrize("unlink_chat", [CHAT_ID, GUARDIAN_ID])
+def test_either_side_can_unlink_and_stop_alerts(telegram, unlink_chat):
+    client, _ = telegram
+    code = link_guardian(client)
+    assert "removed" in deliver(client, chat_id=unlink_chat, text="/unlink")
+    assert "can't be used" in deliver(client, chat_id=GUARDIAN_ID, text=f"/link {code}")
+    assert deliver(client, text="Go to https://paypa1.com/").startswith("Likely a scam\n")
+    assert "don't have" in deliver(client, text="/unlink")
+    link_guardian(client)
+    bot.urlopen.assert_not_called()
+
+
+def test_unlink_cancels_pending_invite(telegram):
+    client, _ = telegram
+    code = invite(client)
+    assert "removed" in deliver(client, text="/unlink")
+    assert "can't be used" in deliver(client, chat_id=GUARDIAN_ID, text=f"/link {code}")
+
+
+def test_concurrent_redemptions_link_only_one_guardian_and_persist_to_disk(tmp_path):
+    path = tmp_path / "guardians.sqlite3"
+    store = GuardianStore(path)
+    code = store.issue_code(CHAT_ID)
+    assert code is not None
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first = executor.submit(store.link, code, GUARDIAN_ID)
+        second = executor.submit(store.link, code, GUARDIAN_ID + 1)
+        outcomes = [first.result(), second.result()]
+    assert outcomes.count(True) == 1
+    assert GuardianStore(path).guardian_for(CHAT_ID) == GUARDIAN_ID + outcomes.index(True)
+
+
+def test_guardian_commands_need_token_but_bot_can_still_check_messages(telegram):
+    client, _ = telegram
+    client.app.state.telegram_bot_token = ""
+    assert "aren't available" in deliver(client, text="/guardian")
+    assert deliver(client, text="Go to https://paypa1.com/").startswith("Likely a scam\n")
+    assert not client.app.state.guardians.path.exists()
+    bot.urlopen.assert_not_called()
+
+
+def test_linked_guardian_is_not_alerted_for_lower_verdicts_or_group_messages(telegram):
+    client, provider = telegram
+    link_guardian(client)
+    assert deliver(client, text="Dinner is at seven.").startswith("Likely safe\n")
+    provider.side_effect = httpx.ReadTimeout("provider detail")
+    assert deliver(client, text="Different dinner plans.").startswith("Suspicious message\n")
+    assert deliver(client, chat_type="group", text="Go to https://paypa1.com/").startswith("Likely a scam\n")
+    bot.urlopen.assert_not_called()
+
+
+def test_failed_rules_only_alert_keeps_user_reply_and_does_not_log_api_details(telegram, caplog):
+    client, provider = telegram
+    link_guardian(client)
+    provider.side_effect = httpx.ReadTimeout("provider detail")
+    bot.urlopen.side_effect = TimeoutError("Private API error test-bot-token")
+    reply = deliver(client, text="Your parcel is held. Go to https://paypa1.com/", **{"from": {"first_name": "Ava"}})
+    assert reply.startswith("Likely a scam\n")
+    assert "(parcel delivery)" in json.loads(bot.urlopen.call_args.args[0].data)["text"]
+    assert "Telegram guardian alert could not be sent." in caplog.text
+    assert "test-bot-token" not in caplog.text
