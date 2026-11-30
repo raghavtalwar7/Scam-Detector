@@ -2,3 +2,4 @@
 __pycache__/
 .venv/
 /guardians.sqlite3*
+/eval/.cache/
