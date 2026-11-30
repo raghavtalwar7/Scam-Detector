@@ -4,27 +4,41 @@ import shutil
 import subprocess
 from pathlib import Path
 from textwrap import dedent
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
 from scripts import wait_for_codex_review as gate
 
 REPOSITORY = "owner/example"
-HEAD = "a" * 40
+HEAD = "148f3c44faca98106022c914396368267f61199d"
 OLD_HEAD = "b" * 40
 PULL_PATH = f"/repos/{REPOSITORY}/pulls/42"
-REVIEWS_PATH = f"{PULL_PATH}/reviews"
+COMMENTS_PATH = f"/repos/{REPOSITORY}/issues/42/comments"
+GRAPHQL_URL = "https://api.github.com/graphql"
 WORKFLOW_PATH = Path(__file__).resolve().parents[1] / ".github/workflows/auto-merge.yml"
+# Raw issue comment fields from this repository's clean review on PR #21.
+CLEAN_SUMMARY = {
+    "id": 7264617457,
+    "user": {"login": "chatgpt-codex-connector[bot]", "type": "Bot"},
+    "performed_via_github_app": {"slug": "chatgpt-codex-connector"},
+    "updated_at": "2026-11-29T23:39:43Z",
+    "body": (
+        "<!-- codex-pull-request-review-summary -->\n"
+        '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"148f3c44faca98106022c914396368267f61199d",'
+        '"has_any_findings":false,"has_unresolved_findings":false,"status":"completed"},'
+        '"security_review":{"commit_sha":null,"has_any_findings":null,"has_unresolved_findings":null,'
+        '"status":null}} -->\n\n'
+        "<details>\n<summary><strong>Codex Review Summary</strong>: ✅ Completed</summary>\n"
+    ),
+}
 
 
 @pytest.fixture
 def api(monkeypatch):
     responses = {
         PULL_PATH: {"head": {"sha": HEAD}, "state": "open", "draft": False},
-        REVIEWS_PATH: [],
-        f"{REVIEWS_PATH}/7/comments": [],
-        f"{REVIEWS_PATH}/8/comments": [],
+        COMMENTS_PATH: [],
     }
     request = Mock(side_effect=lambda path: responses[path.split("?")[0]])
     monkeypatch.setattr(gate, "github_get", request)
@@ -37,6 +51,7 @@ def event(monkeypatch, tmp_path):
     event_file.write_text(json.dumps({"pull_request": {"number": 42, "head": {"sha": HEAD}}}))
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_file))
     monkeypatch.setenv("GITHUB_REPOSITORY", REPOSITORY)
+    monkeypatch.delenv("RESOLVE_CODEX_THREADS", raising=False)
 
 
 @pytest.fixture
@@ -53,22 +68,25 @@ def clock(monkeypatch):
     return sleep
 
 
-def review(review_id=7, *, head=HEAD, login=gate.CODEX_LOGIN, state="APPROVED", body=""):
-    return {"id": review_id, "user": {"login": login}, "commit_id": head, "state": state, "body": body}
-
-
-def test_codex_approval_for_current_head_passes(api, clock):
-    api[REVIEWS_PATH] = [review(head=OLD_HEAD, state="CHANGES_REQUESTED"), review(8)]
+def test_clean_codex_summary_for_current_head_passes(api, clock):
+    api[COMMENTS_PATH] = [CLEAN_SUMMARY]
     assert gate.main() == 0
     clock.assert_not_called()
 
 
-@pytest.mark.parametrize("reviews", [
-    [], [review(head=OLD_HEAD)], [review(login="someone-else")],
-    [review(state="COMMENTED")], [review(state="DISMISSED")], [review(state="PENDING")],
+@pytest.mark.parametrize("comments", [
+    [],
+    [{**CLEAN_SUMMARY, "body": CLEAN_SUMMARY["body"].replace(HEAD, OLD_HEAD)}],
+    [{**CLEAN_SUMMARY, "body": CLEAN_SUMMARY["body"].replace(HEAD, HEAD[:10])}],
+    [{**CLEAN_SUMMARY, "body": CLEAN_SUMMARY["body"].replace('"completed"', '"running"')}],
+    [{**CLEAN_SUMMARY, "body": CLEAN_SUMMARY["body"].replace('"has_any_findings":false,', "")}],
+    [{**CLEAN_SUMMARY, "body": CLEAN_SUMMARY["body"].replace('"has_any_findings":false', '"has_any_findings":0')}],
+    [{**CLEAN_SUMMARY, "body": CLEAN_SUMMARY["body"].replace('{"code_review":', 'bad json:')}],
+    [{**CLEAN_SUMMARY, "user": {"login": "someone-else"}}],
+    [{**CLEAN_SUMMARY, "performed_via_github_app": None}],
 ])
-def test_unbound_or_missing_approval_fails_check(api, clock, capsys, reviews):
-    api[REVIEWS_PATH] = reviews
+def test_unbound_or_missing_clean_summary_fails_check(api, clock, capsys, comments):
+    api[COMMENTS_PATH] = comments
     # Even a later thumbs-up on the PR cannot identify the reviewed revision.
     api[f"/repos/{REPOSITORY}/issues/42/reactions"] = [{
         "user": {"login": gate.CODEX_LOGIN}, "content": "+1", "created_at": "2026-11-29T12:00:01Z",
@@ -79,37 +97,173 @@ def test_unbound_or_missing_approval_fails_check(api, clock, capsys, reviews):
     assert all("/reactions" not in call.args[0] for call in gate.github_get.call_args_list)
 
 
-@pytest.mark.parametrize(("state", "body", "comments"), [
-    ("COMMENTED", "Codex found a bug.", []),
-    ("COMMENTED", "", [{"id": 9, "body": "Inline finding."}]),
-    ("CHANGES_REQUESTED", "", []),
-])
-def test_findings_fail_check_even_with_current_approval(api, clock, state, body, comments):
-    api[REVIEWS_PATH] = [review(), review(8, state=state, body=body)]
-    api[f"{REVIEWS_PATH}/8/comments"] = comments
+@pytest.mark.parametrize("field", ["has_any_findings", "has_unresolved_findings"])
+def test_current_head_findings_fail_even_if_an_older_summary_was_clean(api, clock, field):
+    newer = {
+        **CLEAN_SUMMARY,
+        "id": CLEAN_SUMMARY["id"] + 1,
+        "updated_at": "2026-11-29T23:40:43Z",
+        "body": CLEAN_SUMMARY["body"].replace(f'"{field}":false', f'"{field}":true'),
+    }
+    api[COMMENTS_PATH] = [CLEAN_SUMMARY, newer]
     assert gate.main() == 1
     clock.assert_not_called()
+
+
+def test_current_security_findings_fail_even_if_code_review_is_clean(api, clock):
+    api[COMMENTS_PATH] = [{
+        **CLEAN_SUMMARY,
+        "body": CLEAN_SUMMARY["body"].replace('"commit_sha":null', f'"commit_sha":"{HEAD}"')
+        .replace('"has_any_findings":null', '"has_any_findings":true'),
+    }]
+    assert gate.main() == 1
+    clock.assert_not_called()
+
+
+def test_waits_for_running_summary_to_be_updated(api, clock):
+    api[COMMENTS_PATH] = [{**CLEAN_SUMMARY, "body": CLEAN_SUMMARY["body"].replace('"completed"', '"running"')}]
+    advance = clock.side_effect
+
+    def complete(seconds):
+        advance(seconds)
+        api[COMMENTS_PATH] = [CLEAN_SUMMARY]
+
+    clock.side_effect = complete
+    assert gate.main() == 0
+    clock.assert_called_once_with(30)
 
 
 @pytest.mark.parametrize("pull_change", [{"head": {"sha": OLD_HEAD}}, {"draft": True}, {"state": "closed"}])
 def test_changed_pr_fails_check(api, clock, pull_change):
     api[PULL_PATH].update(pull_change)
-    api[REVIEWS_PATH] = [review()]
+    api[COMMENTS_PATH] = [CLEAN_SUMMARY]
     assert gate.main() == 1
     clock.assert_not_called()
 
 
 def test_head_changed_during_review_lookup_fails_check(api, monkeypatch):
-    api[REVIEWS_PATH] = [review()]
+    api[COMMENTS_PATH] = [CLEAN_SUMMARY]
     get = gate.github_get
 
     def update_head(path):
-        if path.startswith(f"{REVIEWS_PATH}?"):
+        if path.startswith(f"{COMMENTS_PATH}?"):
             api[PULL_PATH]["head"]["sha"] = OLD_HEAD
         return get(path)
 
     monkeypatch.setattr(gate, "github_get", update_head)
     assert gate.main() == 1
+
+
+@pytest.fixture
+def graphql(monkeypatch):
+    monkeypatch.setenv("GITHUB_GRAPHQL_URL", GRAPHQL_URL)
+    monkeypatch.setenv("RESOLVE_CODEX_THREADS", "true")
+    request = Mock()
+    monkeypatch.setattr(gate, "github_request", request)
+    return request
+
+
+def thread(thread_id, author, *, resolved=False, replies=(), reply_to=None):
+    return {
+        "id": thread_id,
+        "isResolved": resolved,
+        "comments": {"nodes": [
+            {"author": author, "replyTo": reply_to},
+            *({"author": entry, "replyTo": {"id": thread_id}} for entry in replies),
+        ]},
+    }
+
+
+def thread_page(threads, *, next_cursor=None, head=HEAD):
+    return {"data": {"repository": {"pullRequest": {
+        "headRefOid": head,
+        "reviewThreads": {
+            "nodes": threads,
+            "pageInfo": {"hasNextPage": next_cursor is not None, "endCursor": next_cursor},
+        },
+    }}}}
+
+
+def test_clean_gate_resolves_only_threads_opened_by_codex(api, graphql):
+    api[COMMENTS_PATH] = [CLEAN_SUMMARY]
+    codex = {"__typename": "Bot", "login": "chatgpt-codex-connector"}
+    human = {"__typename": "User", "login": "chatgpt-codex-connector"}
+    other_bot = {"__typename": "Bot", "login": "other-bot"}
+    graphql.side_effect = [
+        thread_page([
+            thread("codex-1", codex, replies=[human]),
+            thread("human", human, replies=[codex]),
+            thread("bot-reply-without-root", codex, reply_to={"id": "missing-root"}),
+            thread("other-bot", other_bot),
+            thread("missing-author", None),
+            thread("resolved-codex", codex, resolved=True),
+        ], next_cursor="next-page"),
+        thread_page([thread("codex-2", {**codex, "login": "chatgpt-codex-connector[bot]"})]),
+        {"data": {"resolveReviewThread": {"thread": {"id": "codex-1", "isResolved": True}}}},
+        {"data": {"resolveReviewThread": {"thread": {"id": "codex-2", "isResolved": True}}}},
+    ]
+
+    assert gate.main() == 0
+    assert "comments(first: 1)" in gate.REVIEW_THREADS_QUERY
+    assert "resolveReviewThread(input: {threadId: $threadId})" in gate.RESOLVE_THREAD_MUTATION
+    query_variables = {"owner": "owner", "repo": "example", "number": 42}
+    assert graphql.call_args_list == [
+        call(GRAPHQL_URL, json.dumps({"query": query, "variables": variables}).encode("utf-8"))
+        for query, variables in [
+            (gate.REVIEW_THREADS_QUERY, {**query_variables, "cursor": None}),
+            (gate.REVIEW_THREADS_QUERY, {**query_variables, "cursor": "next-page"}),
+            (gate.RESOLVE_THREAD_MUTATION, {"threadId": "codex-1"}),
+            (gate.RESOLVE_THREAD_MUTATION, {"threadId": "codex-2"}),
+        ]
+    ]
+
+
+def test_failed_review_does_not_resolve_threads(api, graphql):
+    api[COMMENTS_PATH] = [{
+        **CLEAN_SUMMARY, "body": CLEAN_SUMMARY["body"].replace('"has_any_findings":false', '"has_any_findings":true'),
+    }]
+    assert gate.main() == 1
+    graphql.assert_not_called()
+
+
+def test_changed_head_does_not_resolve_threads(api, graphql):
+    api[COMMENTS_PATH] = [CLEAN_SUMMARY]
+    graphql.return_value = thread_page([], head=OLD_HEAD)
+    assert gate.main() == 1
+    graphql.assert_called_once()
+
+
+def test_head_change_before_mutation_stops_resolution(api, graphql):
+    api[COMMENTS_PATH] = [CLEAN_SUMMARY]
+
+    def update_head(*_):
+        api[PULL_PATH]["head"]["sha"] = OLD_HEAD
+        return thread_page([thread("codex", {"__typename": "Bot", "login": "chatgpt-codex-connector"})])
+
+    graphql.side_effect = update_head
+    assert gate.main() == 1
+    graphql.assert_called_once()
+
+
+def test_fork_gate_reports_review_result_without_mutating_threads(api, graphql, monkeypatch):
+    api[COMMENTS_PATH] = [CLEAN_SUMMARY]
+    monkeypatch.setenv("RESOLVE_CODEX_THREADS", "false")
+    assert gate.main() == 0
+    graphql.assert_not_called()
+
+
+@pytest.mark.parametrize("response", [
+    {"errors": [{"message": "Forbidden"}]},
+    {"data": {"resolveReviewThread": {"thread": {"id": "codex", "isResolved": False}}}},
+])
+def test_failed_mutation_fails_check(api, graphql, response):
+    api[COMMENTS_PATH] = [CLEAN_SUMMARY]
+    graphql.side_effect = [
+        thread_page([thread("codex", {"__typename": "Bot", "login": "chatgpt-codex-connector"})]),
+        response,
+    ]
+    with pytest.raises(RuntimeError, match="review thread"):
+        gate.main()
 
 
 def test_ready_for_review_and_synchronize_trigger_workflow():
@@ -127,6 +281,8 @@ def test_gate_runs_independently_of_auto_merge_and_propagates_failures():
         assert "continue-on-error" not in job
     assert "    if:" not in required_check
     assert "run: python scripts/wait_for_codex_review.py\n" in required_check
+    assert "pull-requests: write" in required_check
+    assert "RESOLVE_CODEX_THREADS: ${{ github.event.pull_request.head.repo.full_name == github.repository }}" in required_check
     assert "gh pr merge --auto --squash" in auto_merge
     assert "wait_for_codex_review.py" not in auto_merge
 
