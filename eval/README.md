@@ -1,0 +1,98 @@
+# Second Look evaluation data
+
+`data/eval.csv` contains 460 UTF-8 message fixtures. The header is `text,label,type,source`. `label` is `scam` or `legitimate`. `type` describes the scenario for either label. `family` includes hi-mum and hi-dad impersonation, `investment` covers non-crypto investment offers, `otp` covers one-time codes, and `unknown` covers public messages outside these categories. `source` is `public:<dataset>` or `synthetic`.
+
+## Sources and licences
+
+All public excerpts are adapted from releases that publish under [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/). Credit the authors and keep this notice with redistributed public excerpts.
+
+| Source tag | Pinned release and attribution | Original labels used |
+| --- | --- | --- |
+| `public:mendeley-sms-phishing` | Sandhya Mishra and Devpriya Soni (2022), *SMS Phishing Dataset for Machine Learning and Pattern Recognition*, v1 (DOI `10.17632/f45bkkt8pr.1`). `Dataset_5971.csv` was fetched from the linked snapshot and its label counts matched the publisher's record. [Mendeley release](https://data.mendeley.com/datasets/f45bkkt8pr/1) · [Pinned CSV mirror](https://github.com/nmbenton/INFO-4360-Project/blob/28aecc2ed382f5905ef555d6b9edc0aa4891ab32/data/Dataset_5971.csv) | `Ham` → `legitimate` and case-insensitive `Smishing` → `scam`. Ambiguous smishing rows and generic `Spam` were excluded. |
+| `public:imc25-smishing` | Sharad Agarwal, Antonis Papasavva, Guillermo Suarez-Tangil, and Marie Vasek (2025), *Fishing for Smishing*. `final_dataset_output.csv` at commit `a6175560b57387199871e51fbef6bc523d2516b4`. [Paper](https://doi.org/10.1145/3730567.3764431) · [Pinned release](https://github.com/reportsmishing/Smishing-Dataset-IMC25/tree/a6175560b57387199871e51fbef6bc523d2516b4) | English `banking`, `delivery`, and `hey mum/dad` reports → `scam` with types `bank`, `parcel`, and `family`. |
+| `public:zenodo-nazario` | Arifa Islam Champa's *Phishing Email Curated Datasets*, Zenodo record `8339691`, 13 September 2023. `Nazario.csv`. The release cites Champa, Md Fazle Rabbi, and Minhaz F. Zibran (2024). [Zenodo release](https://zenodo.org/records/8339691) · [Curation paper](https://doi.org/10.1109/ICMI60790.2024.10585821) | `1` → `scam`. Selected for visible phishing cues, such as credential or payment requests and account verification lures. |
+| `public:zenodo-enron` | The same Zenodo release, `Enron.csv`. [Zenodo release](https://zenodo.org/records/8339691) | `0` → `legitimate`. Selected ordinary workplace mail, including messages about deadlines, account access, and links. |
+| `synthetic` | Original fixtures written for this evaluation. They use patterns from public consumer advisories. No third-party dataset licence applies. [Research notes and advisories](../docs/stages/01-understand.md) | Labels follow the written scenario. Fictional but genuine-in-context bank, delivery, and OTP messages test false positives. |
+
+## Counts by source, label, and type
+
+| Source | Label | Type counts | Rows |
+| --- | --- | --- | ---: |
+| `public:mendeley-sms-phishing` | scam | bank 7, parcel 1, unknown 12 | 20 |
+| `public:mendeley-sms-phishing` | legitimate | family 5, unknown 70 | 75 |
+| `public:imc25-smishing` | scam | bank 23, family 10, parcel 22 | 55 |
+| `public:zenodo-nazario` | scam | bank 24, parcel 2, unknown 49 | 75 |
+| `public:zenodo-enron` | legitimate | unknown 75 | 75 |
+| `synthetic` | scam | bank 17, crypto 16, family 17, investment 16, job 17, parcel 17 | 100 |
+| `synthetic` | legitimate | bank 20, OTP 20, parcel 20 | 60 |
+| **Total** | **250 scam, 210 legitimate** | **300 public (150 SMS, 150 email), 160 synthetic** | **460** |
+
+## Selection and limitations
+
+Public examples are a curated sample. Selection excluded conflicting normalized SMS labels, duplicate messages, and highly similar templates. Email rows join the subject and plain message body where the subject adds context. Preparation omits metadata fields, normalizes whitespace and HTML, and replaces live URLs, email addresses, phone numbers, and selected reference numbers with inert values or placeholders. Synthetic URLs use the reserved `.example` domain and OTP codes are fictional.
+
+The public corpora span different collection periods and channels. Several contain only one label in this sample, and sanitized links limit what the set can tell us about URL reputation and real lookalike domains. Family-impersonation openers can look ordinary without later context. Report public and synthetic results separately and report example counts alongside metrics. Neither subset represents real-world message prevalence.
+
+Run `pytest -q tests/test_eval_dataset.py` to validate the CSV with the evaluation runner's parser. Run `python eval/run_eval.py --out eval/reports/latest.md` to evaluate the bundled set.
+
+## Public record locators
+
+The numbers below are one-based CSV record numbers after the upstream header, in the order the public rows appear in `eval.csv`. Each number identifies a CSV record even when a source field spans several physical lines.
+
+**Mendeley SMS, `Smishing` (20)**
+
+```text
+2033, 2518, 2115, 4673, 5316, 5070, 122, 1536, 2622, 3970, 737, 372, 3411, 1444, 1526, 4974,
+1308, 5792, 1721, 2074
+```
+
+**Mendeley SMS, `ham` (75)**
+
+```text
+1475, 2546, 2704, 128, 3132, 2536, 925, 4279, 5464, 2060, 964, 1167, 2101, 1639, 348, 4561,
+1727, 3149, 318, 1900, 4278, 4000, 5469, 894, 2650, 1034, 558, 604, 3763, 4089, 3660, 339,
+2930, 2503, 1305, 2478, 650, 230, 5719, 4175, 5915, 82, 629, 469, 5008, 5511, 3807, 4989,
+4360, 4171, 2684, 2318, 453, 1891, 4410, 486, 1623, 2714, 1398, 1447, 3791, 2556, 5757,
+1054, 2379, 222, 1491, 4170, 522, 787, 315, 3365, 5140, 2306, 5172
+```
+
+**IMC 2025, `banking` (23)**
+
+```text
+12425, 12919, 15880, 42, 18271, 16931, 17732, 3592, 19003, 2631, 14554, 8535, 14499, 11899,
+14773, 15286, 6477, 20141, 13356, 20113, 15572, 21511, 9725
+```
+
+**IMC 2025, `delivery` (22)**
+
+```text
+2915, 23654, 6337, 23738, 23863, 638, 9476, 23025, 431, 22312, 2986, 5917, 23122, 892,
+22708, 1814, 33819, 8702, 23420, 22516, 4643, 7884
+```
+
+**IMC 2025, `hey mum/dad` (10)**
+
+```text
+5532, 14, 7023, 10782, 26261, 9341, 9868, 5433, 5774, 26259
+```
+
+**Zenodo Nazario, `1` (75)**
+
+```text
+774, 1455, 461, 1078, 931, 1167, 1121, 1412, 272, 38, 1113, 1161, 655, 507, 519, 607, 821,
+384, 511, 1233, 624, 1537, 1382, 767, 734, 1281, 463, 207, 358, 723, 550, 1414, 373, 621,
+348, 646, 659, 412, 676, 1448, 176, 320, 287, 713, 374, 809, 577, 16, 715, 364, 1114, 1259,
+327, 725, 1330, 1141, 1270, 178, 875, 123, 484, 993, 946, 1550, 959, 58, 341, 526, 473, 804,
+1525, 529, 679, 292, 601
+```
+
+**Zenodo Enron, `0` (65 without URLs, then 10 with URLs)**
+
+```text
+6250, 362, 13303, 12396, 2084, 1869, 12740, 11931, 10791, 21968, 2490, 6315, 24726, 13223,
+12394, 16450, 10786, 11422, 5401, 13692, 8225, 14239, 13406, 13540, 21420, 10821, 14252,
+21507, 12909, 21816, 6224, 6264, 1641, 1958, 21253, 1765, 6371, 12368, 22437, 8912, 13749,
+7929, 21319, 21709, 13629, 12489, 7614, 22377, 11322, 21519, 1352, 22037, 7631, 12483,
+21410, 5824, 8849, 5127, 24706, 11348, 13267, 21695, 16532, 21215, 6999, 3381, 22362, 21401,
+1699, 24643, 3352, 13929, 12809, 25676, 11916
+```
