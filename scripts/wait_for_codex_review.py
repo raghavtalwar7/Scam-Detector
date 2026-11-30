@@ -37,10 +37,10 @@ mutation($threadId: ID!) {
 """
 
 
-def github_request(url: str, body: bytes | None = None) -> Any:
+def github_request(url: str, body: bytes | None = None, *, token_env: str = "GH_TOKEN") -> Any:
     headers = {
         "Accept": "application/vnd.github+json",
-        "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+        "Authorization": f"Bearer {os.environ[token_env]}",
         "X-GitHub-Api-Version": "2022-11-28",
     }
     if body is not None:
@@ -54,9 +54,9 @@ def github_get(path: str) -> Any:
     return github_request(f"{os.environ['GITHUB_API_URL']}{path}")
 
 
-def github_graphql(query: str, variables: dict[str, Any]) -> dict[str, Any]:
+def github_graphql(query: str, variables: dict[str, Any], *, token_env: str = "GH_TOKEN") -> dict[str, Any]:
     body = json.dumps({"query": query, "variables": variables}).encode("utf-8")
-    response = github_request(os.environ["GITHUB_GRAPHQL_URL"], body)
+    response = github_request(os.environ["GITHUB_GRAPHQL_URL"], body, token_env=token_env)
     if response.get("errors") or not isinstance(response.get("data"), dict):
         raise RuntimeError("GitHub GraphQL could not read or resolve review threads.")
     return response["data"]
@@ -172,7 +172,7 @@ def resolve_codex_threads(repository: str, number: int, head: str) -> bool:
     for thread_id in thread_ids:
         if not is_open_head(pull_path, head):
             return False
-        data = github_graphql(RESOLVE_THREAD_MUTATION, {"threadId": thread_id})
+        data = github_graphql(RESOLVE_THREAD_MUTATION, {"threadId": thread_id}, token_env="AUTOMERGE_TOKEN")
         thread = data["resolveReviewThread"]["thread"]
         if thread["id"] != thread_id or not thread["isResolved"]:
             raise RuntimeError(f"GitHub did not resolve review thread {thread_id}.")

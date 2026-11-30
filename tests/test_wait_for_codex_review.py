@@ -208,7 +208,11 @@ def test_clean_gate_resolves_only_threads_opened_by_codex(api, graphql):
     assert "resolveReviewThread(input: {threadId: $threadId})" in gate.RESOLVE_THREAD_MUTATION
     query_variables = {"owner": "owner", "repo": "example", "number": 42}
     assert graphql.call_args_list == [
-        call(GRAPHQL_URL, json.dumps({"query": query, "variables": variables}).encode("utf-8"))
+        call(
+            GRAPHQL_URL,
+            json.dumps({"query": query, "variables": variables}).encode("utf-8"),
+            token_env="AUTOMERGE_TOKEN" if query == gate.RESOLVE_THREAD_MUTATION else "GH_TOKEN",
+        )
         for query, variables in [
             (gate.REVIEW_THREADS_QUERY, {**query_variables, "cursor": None}),
             (gate.REVIEW_THREADS_QUERY, {**query_variables, "cursor": "next-page"}),
@@ -236,7 +240,7 @@ def test_changed_head_does_not_resolve_threads(api, graphql):
 def test_head_change_before_mutation_stops_resolution(api, graphql):
     api[COMMENTS_PATH] = [CLEAN_SUMMARY]
 
-    def update_head(*_):
+    def update_head(*_, **__):
         api[PULL_PATH]["head"]["sha"] = OLD_HEAD
         return thread_page([thread("codex", {"__typename": "Bot", "login": "chatgpt-codex-connector"})])
 
@@ -281,10 +285,13 @@ def test_gate_runs_independently_of_auto_merge_and_propagates_failures():
         assert "continue-on-error" not in job
     assert "    if:" not in required_check
     assert "run: python scripts/wait_for_codex_review.py\n" in required_check
-    assert "contents: write" in required_check
-    assert "pull-requests: write" in required_check
+    assert "contents: read" in required_check
+    assert "pull-requests: read" in required_check
     assert "RESOLVE_CODEX_THREADS: ${{ github.event.pull_request.head.repo.full_name == github.repository }}" in required_check
-    assert "gh pr merge --auto --squash" in auto_merge
+    for job in (auto_merge, required_check):
+        assert "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}" in job
+        assert "secrets.AUTOMERGE_TOKEN" in job
+    assert 'GH_TOKEN="$AUTOMERGE_TOKEN" gh pr merge --auto --squash' in auto_merge
     assert "wait_for_codex_review.py" not in auto_merge
 
 
@@ -303,15 +310,16 @@ def test_auto_merge_requires_branch_protection_but_does_not_wait_for_approval(re
     stub = """
     gh() {
       case "$1" in
-        api) printf '%s\\n' "$REQUIRED_CHECKS" ;;
-        pr) printf '%s\\n' "$*" ;;
+        api) [ "$GH_TOKEN" = read-token ] || return 3; printf '%s\\n' "$REQUIRED_CHECKS" ;;
+        pr) [ "$GH_TOKEN" = write-token ] || return 3; printf '%s\\n' "$*" ;;
         *) return 2 ;;
       esac
     }
     """
     result = subprocess.run(
         [bash, "-e", "-c", dedent(stub) + dedent(command)],
-        env={**os.environ, "REQUIRED_CHECKS": required_checks, "BASE_REF": "main",
+        env={**os.environ, "GH_TOKEN": "read-token", "AUTOMERGE_TOKEN": "write-token",
+             "REQUIRED_CHECKS": required_checks, "BASE_REF": "main",
              "GITHUB_REPOSITORY": REPOSITORY, "PR_URL": "https://github.com/owner/example/pull/42"},
         capture_output=True,
         text=True,
@@ -322,4 +330,5 @@ def test_auto_merge_requires_branch_protection_but_does_not_wait_for_approval(re
         assert result.stdout == "pr merge --auto --squash https://github.com/owner/example/pull/42\n"
     else:
         assert result.returncode == 1
+        assert "Require the codex-review check" in result.stdout
         assert "pr merge" not in result.stdout
