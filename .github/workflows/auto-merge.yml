@@ -2,20 +2,42 @@ name: Auto-merge
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
 
 jobs:
   auto-merge:
     if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
+    permissions:
+      contents: write
+      pull-requests: write
     runs-on: ubuntu-latest
+    steps:
+      - name: Enable squash auto-merge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          required_checks=$(gh api "repos/$GITHUB_REPOSITORY/branches/$BASE_REF" \
+            --jq '.protection.required_status_checks.contexts[]?')
+          if ! grep -Fxq codex-review <<< "$required_checks"; then
+            echo "Require the codex-review check on the base branch before enabling auto-merge."
+            exit 1
+          fi
+          gh pr merge --auto --squash "$PR_URL"
+
+  codex-review:
+    permissions:
+      contents: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.sha || github.event.pull_request.base.sha }}
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
@@ -23,9 +45,4 @@ jobs:
       - name: Wait for Codex code review
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          if [ -f scripts/wait_for_codex_review.py ]; then
-            python scripts/wait_for_codex_review.py
-          else
-            echo "The review gate must be merged into the base branch before it can run."
-          fi
+        run: python scripts/wait_for_codex_review.py

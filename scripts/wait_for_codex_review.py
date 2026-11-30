@@ -1,11 +1,9 @@
-"""Wait for Codex to review the pull request head before requesting auto-merge."""
+"""Require an approval from Codex for the pull request head."""
 
 import json
 import os
-import subprocess
 import time
 from collections.abc import Iterator
-from datetime import datetime
 from itertools import count
 from pathlib import Path
 from typing import Any
@@ -37,26 +35,21 @@ def github_items(path: str) -> Iterator[dict[str, Any]]:
             return
 
 
+def is_open_head(pull_path: str, head: str) -> bool:
+    pull = github_get(pull_path)
+    return pull["head"]["sha"] == head and pull["state"] == "open" and not pull["draft"]
+
+
 def wait_for_review(repository: str, number: int, head: str) -> bool:
     deadline = time.monotonic() + TIMEOUT_SECONDS
-    repo_path = f"/repos/{repository}"
-    pull_path = f"{repo_path}/pulls/{number}"
-    commit = github_get(f"{repo_path}/commits/{head}")
-    committed_at = datetime.fromisoformat(commit["commit"]["committer"]["date"])
-
+    pull_path = f"/repos/{repository}/pulls/{number}"
     while time.monotonic() < deadline:
-        pull = github_get(pull_path)
-        if pull["head"]["sha"] != head or pull["state"] != "open" or pull["draft"]:
-            print("The PR changed, closed, or became a draft. Leaving it unmerged.")
+        if not is_open_head(pull_path, head):
+            print("The PR head changed, the PR closed, or the PR became a draft.")
             return False
 
-        # Read reviews after reactions so findings in the same poll take priority.
-        thumbs_up = any(
-            reaction["user"]["login"] == CODEX_LOGIN
-            and reaction["content"] == "+1"
-            and datetime.fromisoformat(reaction["created_at"]) > committed_at
-            for reaction in github_items(f"{repo_path}/issues/{number}/reactions")
-        )
+        # PR-wide reactions have no commit ID. Only an approval review can pass the check.
+        approved = False
         for review in github_items(f"{pull_path}/reviews"):
             if (
                 review["user"]["login"] != CODEX_LOGIN
@@ -64,37 +57,37 @@ def wait_for_review(repository: str, number: int, head: str) -> bool:
                 or review["state"] in {"PENDING", "DISMISSED"}
             ):
                 continue
-            if (review.get("body") or "").strip() or any(
-                github_items(f"{pull_path}/reviews/{review['id']}/comments")
+            state = review["state"]
+            if (
+                state == "CHANGES_REQUESTED"
+                or (state == "COMMENTED" and (review.get("body") or "").strip())
+                or any(github_items(f"{pull_path}/reviews/{review['id']}/comments"))
             ):
-                print(f"Codex review {review['id']} has comments on {head}. Leaving the PR unmerged.")
+                print(f"Codex review {review['id']} raised concerns on {head}.")
                 return False
+            approved = approved or state == "APPROVED"
 
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
-        if thumbs_up:
-            print(f"Codex reacted +1 after commit {head}. Requesting squash auto-merge.", flush=True)
+        if approved:
+            if not is_open_head(pull_path, head):
+                print("The PR changed while checking Codex approval.")
+                return False
+            print(f"Codex approved {head}.")
             return True
         time.sleep(min(POLL_SECONDS, remaining))
 
-    print("Timed out waiting for Codex review. Leaving the PR unmerged.")
+    print("Timed out waiting for Codex to approve the head commit.")
     return False
 
 
-def main() -> None:
+def main() -> int:
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     pull = event["pull_request"]
     head = pull["head"]["sha"]
-    if wait_for_review(os.environ["GITHUB_REPOSITORY"], pull["number"], head):
-        subprocess.run(
-            [
-                "gh", "pr", "merge", "--auto", "--squash",
-                "--match-head-commit", head, pull["html_url"],
-            ],
-            check=True,
-        )
+    return 0 if wait_for_review(os.environ["GITHUB_REPOSITORY"], pull["number"], head) else 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
