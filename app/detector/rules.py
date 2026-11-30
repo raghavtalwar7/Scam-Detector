@@ -26,6 +26,28 @@ URGENCY = re.compile(
     re.IGNORECASE,
 )
 PARCEL = re.compile(r"\b(?:parcel|redelivery)\b", re.IGNORECASE)
+SUPPLIED_ROUTE = re.compile(
+    r"\b(?:click|tap|follow|open|use|visit|go to|call|dial|ring|contact|reply|text|log[ -]?in|sign[ -]?in)\b"
+    rf"[^.!?\n]{{0,42}}?(?:{URL.pattern}|\b(?:this|following) (?:link|number)\b"
+    r"|\b(?:link|number) below\b|\+?\d(?:[ ()-]*\d){6,}\b)",
+    re.IGNORECASE,
+)
+ACCOUNT_LURE = re.compile(
+    r"\b(?:unusual|suspicious|unauthori[sz]ed|unrecogni[sz]ed) "
+    r"(?:(?:online|card|account|banking) )*(?:activity|transactions?|payments?|purchases?)\b"
+    r"|\b(?:account|card|access) (?:has been|will be|may be|is|was) "
+    r"(?:blocked|disabled|frozen|locked|restricted|suspended)\b",
+    re.IGNORECASE,
+)
+ACCOUNT_ACTION = re.compile(
+    r"\b(?:verify|confirm|reactivate|unlock|restore) (?:your|the) (?:account|card|access)\b",
+    re.IGNORECASE,
+)
+REWARD_LURE = re.compile(
+    r"\b(?:claim (?:(?:your|the|this) )?(?:cash )?(?:prize|winnings|grant|reward|(?:tax )?refund)"
+    r"|(?:you have|you've|you) won (?:a |the )?(?:prize|[€£$]\s*\d+(?:[.,]\d+)*))\b",
+    re.IGNORECASE,
+)
 STRONG_SIGNAL_WEIGHT = 0.40
 
 Finding = tuple[Evidence, float, Tactic]
@@ -36,7 +58,24 @@ split_url = getattr(urlsplit, "__wrapped__", urlsplit)
 
 def text_findings(message: str) -> list[Finding]:
     findings = []
-    for text in URL.split(message):
+    text_parts = URL.split(message)
+    route = SUPPLIED_ROUTE.search(message)
+    has_link = len(text_parts) > 1
+    if route or has_link:
+        action = route or next((match for text in text_parts if (match := ACCOUNT_ACTION.search(text))), None)
+        if action and any(ACCOUNT_LURE.search(text) for text in text_parts):
+            why = "The message points you to its own contact to resolve an unexpected account problem."
+            findings.append((
+                Evidence(check="account_lure", detail=why), STRONG_SIGNAL_WEIGHT,
+                Tactic(name="channel_switch", quote=action[0].rstrip(".,;!?)]}"), why=why),
+            ))
+        if reward := next((match for text in text_parts if (match := REWARD_LURE.search(text))), None):
+            why = "The message points you to its own contact to claim a possible reward."
+            findings.append((
+                Evidence(check="reward_lure", detail=why), STRONG_SIGNAL_WEIGHT,
+                Tactic(name="reward", quote=reward[0], why=why),
+            ))
+    for text in text_parts:
         if payment := PAYMENT.search(text):
             why = "This wording asks you to send money."
             findings.append((

@@ -42,6 +42,7 @@ def test_live_routes(client_and_provider):
     assert script.status_code == 200
     assert 'fetch("/check",' in script.text
     assert "Checked with rules and AI." in script.text
+    assert "Asks you to use a link or contact" in script.text
     provider.assert_not_awaited()
 
 
@@ -124,6 +125,72 @@ def test_overlapping_cues_cannot_corroborate(client_and_provider):
     assert result["score"] == 0.50
 
 
+@pytest.mark.parametrize(("lure", "kind", "route"), [
+    ("Alder Bank has frozen your account.", "impersonation", "Call +1 202 555 0143"),
+    ("You've won a cash prize.", "reward", "Follow https://claim.example/"),
+])
+def test_routed_lures_can_corroborate_a_likely_scam(client_and_provider, lure, kind, route):
+    client, provider = client_and_provider
+    provider.return_value = assessment("likely_scam", [
+        {"name": kind, "quote": lure},
+        {"name": "channel_switch", "quote": route},
+    ])
+    result = client.post("/check", json={"message": f"{lure} {route}"}).json()
+    assert (result["verdict"], result["score"]) == ("likely_scam", 0.80)
+    assert {item["quote"] for item in result["tactics"]} == {lure, route}
+
+
+@pytest.mark.parametrize(("tactics", "message"), [
+    ([{"name": "urgency", "quote": "Due today"}, {"name": "channel_switch", "quote": "See https://club.example"}],
+     "Due today. See https://club.example for training details."),
+    ([{"name": "reward", "quote": "Claim your prize"}, {"name": "channel_switch", "quote": "our newsletter"}],
+     "Claim your prize from last week's game. See our newsletter for the match results."),
+    ([{"name": "reward", "quote": "Call to claim your prize"}, {"name": "channel_switch", "quote": "Call"}],
+     "Call to claim your prize."),
+])
+def test_routing_evidence_still_needs_a_distinct_lure(client_and_provider, tactics, message):
+    client, provider = client_and_provider
+    provider.return_value = assessment("likely_scam", tactics)
+    result = client.post("/check", json={"message": message}).json()
+    assert (result["verdict"], result["score"]) == ("suspicious", 0.50)
+
+
+@pytest.mark.parametrize(("message", "check"), [
+    ("Your card was blocked. Call +1 202 555 0143.", "account_lure"),
+    ("Account is locked. Verify your account at https://access.example/.", "account_lure"),
+    ("To claim your prize, visit https://prize.example/.", "reward_lure"),
+    ("Your card was blocked. Use the number on your card.", None),
+    ("Welcome. Verify your account at https://member.example/.", None),
+    ("Your code is 123456. Do not share it.", None),
+    ("Our regular summer sale is now live at https://store.example/.", None),
+])
+def test_rules_only_verdict_uses_evidence(client_and_provider, message, check):
+    client, provider = client_and_provider
+    provider.side_effect = RateLimited
+    result = client.post("/check", json={"message": message}).json()
+    assert (result["analysis_source"], result["llm_status"]) == ("rules_only", "rate_limited")
+    assert result["verdict"] == ("suspicious" if check else "likely_safe")
+    assert {item["check"] for item in result["evidence"]} == ({check} if check else set())
+    assert all(item["quote"] in message for item in result["tactics"])
+
+
+@pytest.mark.parametrize(("message", "quote"), [
+    ("You've won $1000! Visit https://claim.example/", "You've won $1000"),
+    ("You won $1,000.50! Visit https://claim.example/", "You won $1,000.50"),
+    ("You won $ https://claim.example/ 9. Claim now.", None),
+])
+def test_rules_only_reward_quote_keeps_the_full_amount_in_one_span(client_and_provider, message, quote):
+    client, provider = client_and_provider
+    provider.side_effect = RateLimited
+    response = client.post("/check", json={"message": message})
+    assert response.status_code == 200
+    result = response.json()
+    assert (result["analysis_source"], result["llm_status"]) == ("rules_only", "rate_limited")
+    assert result["verdict"] == ("suspicious" if quote else "likely_safe")
+    assert [item["check"] for item in result["evidence"]] == (["reward_lure"] if quote else [])
+    assert [item["quote"] for item in result["tactics"]] == ([quote] if quote else [])
+
+
 @pytest.mark.parametrize(("failure", "status"), [
     (httpx.ReadTimeout("private detail"), "timeout"), (ValueError("private detail"), "invalid_response"),
 ])
@@ -131,7 +198,7 @@ def test_provider_failure_falls_back(client_and_provider, failure, status, caplo
     client, provider = client_and_provider
     provider.side_effect = failure
     result = client.post("/check", json={"message": "About our next appointment"}).json()
-    assert (result["verdict"], result["score"]) == ("suspicious", 0.40)
+    assert (result["verdict"], result["score"]) == ("likely_safe", 0.0)
     assert (result["analysis_source"], result["llm_status"]) == ("rules_only", status)
     assert result["aftermath"]
     assert status in caplog.text
@@ -142,7 +209,7 @@ def test_provider_failure_falls_back(client_and_provider, failure, status, caplo
 def test_rate_limit_cools_down_but_rules_still_run(client_and_provider):
     client, provider = client_and_provider
     provider.side_effect = RateLimited
-    assert client.post("/check", json={"message": "Hello there."}).json()["score"] == 0.40
+    assert client.post("/check", json={"message": "Hello there."}).json()["score"] == 0.0
     result = client.post("/check", json={"message": "https://paypa1.com/"}).json()
     assert result["score"] == 0.80
     assert (result["analysis_source"], result["llm_status"]) == ("rules_only", "rate_limited")

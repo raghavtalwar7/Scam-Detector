@@ -277,7 +277,10 @@ def test_linked_guardian_is_not_alerted_for_lower_verdicts_or_group_messages(tel
     link_guardian(client)
     assert deliver(client, text="Dinner is at seven.").startswith("Likely safe\n")
     provider.side_effect = httpx.ReadTimeout("provider detail")
-    assert deliver(client, text="Different dinner plans.").startswith("Suspicious message\n")
+    assert deliver(client, text="Different dinner plans.").startswith("Likely safe\nOnly basic checks ran.\n")
+    reply = deliver(client, text="Your card was blocked. Call +1 202 555 0143.")
+    assert reply.startswith("Suspicious message\nOnly basic checks ran.\n")
+    assert "Asks you to use a link or contact" in reply
     assert deliver(client, chat_type="group", text="Go to https://paypa1.com/").startswith("Likely a scam\n")
     bot.urlopen.assert_not_called()
 

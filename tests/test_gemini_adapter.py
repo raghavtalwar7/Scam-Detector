@@ -95,7 +95,7 @@ def test_gemini_http_429_starts_cooldown(mock_gemini):
         for message in ("A first message.", "A different uncached message."):
             response = client.post("/check", json={"message": message})
             assert response.status_code == 200
-            assert response.json()["score"] == 0.40
+            assert response.json()["score"] == 0.0
 
     assert len(requests) == 1
 

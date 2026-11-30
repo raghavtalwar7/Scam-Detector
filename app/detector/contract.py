@@ -39,6 +39,7 @@ class Evidence(BaseModel):
         "flagged_url", "lookalike_domain", "sender_mismatch",
         "obscured_url", "phone_pattern", "sender_pattern",
         "payment_request", "urgency", "brand_impersonation", "suspicious_tld",
+        "account_lure", "reward_lure",
     ]
     detail: str
 

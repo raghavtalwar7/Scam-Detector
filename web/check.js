@@ -10,7 +10,7 @@ const labels = {
   trust_building: "Tries to earn your trust",
   payment_request: "Asks for money",
   sensitive_information_request: "Asks for private information",
-  channel_switch: "Asks you to switch contacts",
+  channel_switch: "Asks you to use a link or contact",
   lookalike_link: "Link looks like a known site",
   obscured_link: "Link hides where it goes",
   suspicious_link: "Suspicious link",

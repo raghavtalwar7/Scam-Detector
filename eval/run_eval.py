@@ -13,8 +13,8 @@ from collections.abc import Awaitable, Callable
 from contextlib import closing
 from dataclasses import dataclass, field
 from hashlib import sha256
-from itertools import islice
 from pathlib import Path
+from random import Random
 from tempfile import NamedTemporaryFile
 from time import monotonic
 from typing import Literal, get_args
@@ -34,6 +34,7 @@ DEFAULT_DATA = ROOT / "eval/data/eval.csv"
 DEFAULT_REPORT = ROOT / "eval/reports/latest.md"
 DEFAULT_CACHE = ROOT / "eval/.cache/predictions.sqlite3"
 DEFAULT_INTERVAL = 15.0
+SAMPLE_SEED = 42
 LABELS = ("scam", "legitimate")
 VERDICTS = get_args(Verdict)
 TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -64,10 +65,12 @@ class Prediction:
 class Counts:
     cells: Counter[tuple[str, Verdict]] = field(default_factory=Counter)
 
-    @property
-    def metrics(self) -> tuple[int, int, float, float, float]:
+    def metrics(self, *, include_suspicious: bool) -> tuple[int, int, float, float, float]:
         tp = self.cells["scam", "likely_scam"]
         fp = self.cells["legitimate", "likely_scam"]
+        if include_suspicious:
+            tp += self.cells["scam", "suspicious"]
+            fp += self.cells["legitimate", "suspicious"]
         positives = sum(self.cells["scam", verdict] for verdict in VERDICTS)
         fn = positives - tp
         suspicious = sum(self.cells[label, "suspicious"] for label in LABELS)
@@ -102,7 +105,7 @@ def read_examples(path: Path, limit: int | None = None) -> list[Example]:
         required = {message_column, "label", type_column, "source"}
         if not required.issubset(columns) or len(set(columns)) != len(columns):
             raise DatasetError("CSV requires unique text (or message), label, type (or scam_type), and source columns.")
-        for row in islice(reader, limit):
+        for row in reader:
             line = reader.line_num
             if None in row or None in row.values():
                 raise DatasetError(f"CSV line {line} has the wrong number of fields.")
@@ -123,7 +126,34 @@ def read_examples(path: Path, limit: int | None = None) -> list[Example]:
             examples.append(Example(request, label, scam_type, source))
     if not examples:
         raise DatasetError("CSV contains no evaluation rows.")
-    return examples
+    if limit is None or limit >= len(examples):
+        return examples
+    return stratified_sample(examples, limit)
+
+
+def stratified_sample(examples: list[Example], limit: int) -> list[Example]:
+    strata = defaultdict(list)
+    for index, example in enumerate(examples):
+        strata[example.label, example.scam_type, example.source].append(index)
+
+    # Reserve one row per joint stratum when the budget covers every stratum.
+    # Allocate the remaining rows proportionally using the largest remainders.
+    rng = Random(SAMPLE_SEED)
+    groups = [strata[key] for key in sorted(strata)]
+    rng.shuffle(groups)
+    minimum = int(limit >= len(groups))
+    budget = limit - minimum * len(groups)
+    capacity = len(examples) - minimum * len(groups)
+    shares = [divmod(budget * (len(group) - minimum), capacity) for group in groups]
+    extras = budget - sum(quota for quota, _ in shares)
+    ranked = sorted(range(len(groups)), key=lambda i: shares[i][1], reverse=True)
+    extra_groups = set(ranked[:extras])
+    selected = [
+        index
+        for i, (group, (quota, _)) in enumerate(zip(groups, shares, strict=True))
+        for index in rng.sample(group, minimum + quota + (i in extra_groups))
+    ]
+    return [examples[index] for index in sorted(selected)]
 
 
 def cache_scope(assessor: Assessor, mode: Mode) -> str:
@@ -204,14 +234,14 @@ async def evaluate(
     return predictions
 
 
-def metric_table(metrics: Metrics) -> list[str]:
+def metric_table(metrics: Metrics, *, include_suspicious: bool) -> list[str]:
     rows = [
         "| Group | Samples | Suspicious | Precision | Recall | F1 |",
         "| --- | ---: | ---: | ---: | ---: | ---: |",
     ]
 
     def add_row(group: str, counts: Counts) -> None:
-        samples, suspicious, precision, recall, f1 = counts.metrics
+        samples, suspicious, precision, recall, f1 = counts.metrics(include_suspicious=include_suspicious)
         rows.append(f"| {group} | {samples} | {suspicious} | {precision:.2%} | {recall:.2%} | {f1:.2%} |")
 
     add_row("Overall", metrics.overall)
@@ -240,7 +270,8 @@ def report_group(rows: list[tuple[Example, Prediction]]) -> list[str]:
             false_negatives.append((example, prediction.score))
 
     lines = [
-        *metric_table(metrics), "",
+        "### Likely scam only", "", *metric_table(metrics, include_suspicious=False), "",
+        "### Suspicious or likely scam", "", *metric_table(metrics, include_suspicious=True), "",
         "### Confusion table", "",
         "| Expected label | likely_scam | suspicious | likely_safe |",
         "| --- | ---: | ---: | ---: |",
@@ -274,10 +305,10 @@ def render_report(examples: list[Example], predictions: list[Prediction], mode: 
 
     lines = [
         "# Detector evaluation", "", f"Mode `{mode}` · Rows evaluated {len(predictions)}", "",
-        "Only `likely_scam` counts as positive. Both `suspicious` and `likely_safe` count as negative.",
+        "The strict metrics count `likely_scam` as positive. The broader metrics also count `suspicious`.",
         "Metrics with a zero denominator are reported as 0%. Scam types are the dataset's labels.",
         "Synthetic results describe performance on generated examples.",
-        "False positives are ranked from highest score. False negatives are ranked from lowest score.",
+        "The strict error lists rank false positives from highest score and false negatives from lowest score.",
         "Ties follow CSV order.", "", "## Detector coverage", "",
     ]
     lines.extend(f"- {group} rows — {len(rows)}" for group, rows in groups.items())
@@ -310,7 +341,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=DEFAULT_REPORT, help="Markdown report")
     parser.add_argument("--cache", type=Path, default=DEFAULT_CACHE, help="SQLite prediction cache")
     parser.add_argument("--mode", choices=get_args(Mode), default="hybrid", help="Scoring mode (default: hybrid)")
-    parser.add_argument("--limit", type=int, help="Score the first N rows")
+    parser.add_argument(
+        "--limit", type=int, help=f"Score up to N rows sampled by label, type and source (seed {SAMPLE_SEED})",
+    )
     parser.add_argument(
         "--interval", type=float, default=DEFAULT_INTERVAL,
         help="Minimum seconds between requests to each provider (default: 15)",
