@@ -1,7 +1,10 @@
+from pydantic import Field
+
 from app.detector.contract import (
     CheckRequest,
     CheckResponse,
     LLMStatus,
+    ScamType,
     Tactic,
     Verdict,
 )
@@ -34,14 +37,18 @@ AFTERMATH_FIRST = {
 }
 
 
-async def detect(payload: CheckRequest, assessor: Assessor) -> CheckResponse:
+class DetectionResult(CheckResponse):
+    scam_type: ScamType = Field(exclude=True)
+
+
+async def detect(payload: CheckRequest, assessor: Assessor) -> DetectionResult:
     assessment, llm_status = await assessor.assess(payload.message)
     return merge(payload.message, assessment, payload.sender, llm_status=llm_status)
 
 
 def merge(
     message: str, assessment: Assessment | None, sender: str | None = None, *, llm_status: LLMStatus,
-) -> CheckResponse:
+) -> DetectionResult:
     findings = text_findings(message) + url_findings(message)
     evidence = {
         (weight, finding.check, finding.detail): finding for finding, weight, _ in findings
@@ -83,11 +90,12 @@ def merge(
     scam_type = assessment.scam_type if assessment else "unknown"
     if scam_type == "unknown" and PARCEL.search(message):
         scam_type = "parcel"
-    return CheckResponse(
+    return DetectionResult(
         verdict=verdict,
         score=score,
         analysis_source="llm" if assessment else "rules_only",
         llm_status=llm_status,
+        scam_type=scam_type,
         tactics=sorted(tactics.values(), key=lambda tactic: (message.index(tactic.quote), tactic.name)),
         evidence=[evidence[key] for key in sorted(evidence, key=lambda key: (-key[0], key[1], key[2]))],
         next_steps=next_steps,

@@ -1,14 +1,30 @@
+import json
+import logging
+from collections import OrderedDict
 from hmac import compare_digest
+from sqlite3 import Error as SQLiteError
+from urllib.request import Request as TelegramRequest
+from urllib.request import urlopen
 
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, StrictInt, ValidationError
+from pydantic import BaseModel, Field, StrictInt, ValidationError
+from starlette.background import BackgroundTask
 
-from app.detector.contract import CheckRequest, CheckResponse, TacticName, Verdict
+from app.detector.contract import (
+    CheckRequest,
+    CheckResponse,
+    ScamType,
+    TacticName,
+    Verdict,
+)
 from app.detector.llm import Assessor
-from app.detector.merge import detect
+from app.detector.merge import DetectionResult, detect
+from app.guardians import GuardianStore
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 VERDICTS: dict[Verdict, str] = {
     "likely_scam": "Likely a scam",
@@ -30,12 +46,21 @@ TACTICS: dict[TacticName, str] = {
 HELP = (
     "Forward a text message or paste the words you want checked. "
     "Second Look does not save your text. If an AI check is set up, it sees the text. "
-    "Remove private details before sharing."
+    "Remove private details before sharing. Send /guardian to set up guardian alerts."
 )
+SCAM_TYPES: dict[ScamType, str] = {
+    "parcel": "parcel delivery",
+    "bank": "bank",
+    "family": "family impersonation",
+    "job": "job offer",
+    "crypto": "cryptocurrency",
+    "unknown": "unknown type",
+}
 
 
 class Chat(BaseModel):
     id: StrictInt
+    type: str = ""
 
 
 class Sender(BaseModel):
@@ -62,11 +87,13 @@ class ForwardOrigin(BaseModel):
 
 class Message(BaseModel):
     chat: Chat
+    sender: Sender | None = Field(default=None, alias="from")
     text: str | None = None
     forward_origin: ForwardOrigin | None = None
 
 
 class Update(BaseModel):
+    update_id: StrictInt | None = None
     message: Message | None = None
 
 
@@ -77,7 +104,7 @@ def format_reply(result: CheckResponse) -> str:
     return f"{VERDICTS[result.verdict]}\n\nWhat stood out\n{signs}\n\nWhat to do next\n{steps}"
 
 
-async def reply_to(message: Message, assessor: Assessor) -> str:
+async def check_message(message: Message, assessor: Assessor) -> DetectionResult | str:
     if message.text is None or (message.forward_origin is None and message.text == "/start"):
         return HELP
     sender = message.forward_origin.original_sender() if message.forward_origin else None
@@ -86,13 +113,87 @@ async def reply_to(message: Message, assessor: Assessor) -> str:
     except ValidationError:
         return "Send a text message with 1 to 8,000 characters."
     try:
-        result = await detect(payload, assessor)
+        return await detect(payload, assessor)
     except Exception:  # noqa: BLE001 - detector errors can contain submitted text.
         return (
             "I couldn't check this message. Try again later. "
             "For now, avoid its links and check with the sender another way."
         )
-    return format_reply(result)
+
+
+def guardian_command(message: Message, store: GuardianStore, enabled: bool) -> str | None:
+    if not message.text:
+        return None
+    parts = message.text.split(maxsplit=1)
+    if not parts or parts[0] not in {"/guardian", "/link", "/unlink"}:
+        return None
+    if message.chat.type != "private":
+        return "Open a private chat with this bot to manage your guardian."
+    if message.forward_origin is not None:
+        return "Type the guardian command directly in this chat."
+    if not enabled:
+        return "Guardian alerts aren't available right now."
+    command = parts[0]
+    if command != "/link" and len(parts) != 1:
+        return f"Send {command} on its own."
+    chat_id = message.chat.id
+    try:
+        if command == "/link":
+            if len(parts) == 1:
+                return "Send /link followed by the code you were given."
+            if store.link(parts[1].strip(), chat_id):
+                return "You're linked as a guardian. You'll get an alert for likely scams."
+            return "That code can't be used. Check the code and make sure you're not already linked."
+        if command == "/unlink":
+            if store.unlink(chat_id):
+                return "Guardian link or invite removed."
+            return "You don't have a guardian link or invite."
+        code = store.issue_code(chat_id)
+        if code is None:
+            return "You're already linked. Send /unlink to remove the link first."
+        return (
+            f"Ask someone you trust to send /link {code} to this bot in a private chat. "
+            "Share the code only with them. They'll get a short alert for likely scams."
+        )
+    except SQLiteError:
+        logger.warning("Guardian storage unavailable.")
+        return "I couldn't update your guardian link. Try again later."
+
+
+def send_alert(token: str, guardian_id: int, text: str) -> None:
+    # The API token is part of the URL. Keep HTTP request details out of logs.
+    request = TelegramRequest(
+        f"https://api.telegram.org/bot{token}/sendMessage",
+        data=json.dumps({
+            "chat_id": guardian_id, "text": text, "link_preview_options": {"is_disabled": True},
+        }).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urlopen(request, timeout=3) as response:
+            if json.load(response)["ok"] is True:
+                return
+    except (OSError, ValueError, LookupError, TypeError):
+        pass
+    logger.warning("Telegram guardian alert could not be sent.")
+
+
+async def alert_guardian(
+    store: GuardianStore, token: str, user_id: int, text: str,
+    update_id: int | None, alerted_updates: OrderedDict[int, None],
+) -> None:
+    try:
+        guardian_id = await run_in_threadpool(store.guardian_for, user_id)
+    except SQLiteError:
+        logger.warning("Guardian storage unavailable.")
+        return
+    if guardian_id is None or update_id in alerted_updates:
+        return
+    if update_id is not None:
+        alerted_updates[update_id] = None
+        if len(alerted_updates) > 1024:
+            alerted_updates.popitem(last=False)
+    await run_in_threadpool(send_alert, token, guardian_id, text)
 
 
 @router.post("/telegram/webhook", include_in_schema=False)
@@ -108,12 +209,31 @@ async def telegram_webhook(request: Request) -> Response:
         update = Update.model_validate(await request.json())
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid Telegram update.") from None
-    if update.message is None:
+    message = update.message
+    if message is None:
         return Response(status_code=200)
 
-    text = await reply_to(update.message, request.app.state.assessor)
+    state = request.app.state
+    token = state.telegram_bot_token
+    text = await run_in_threadpool(guardian_command, message, state.guardians, bool(token))
+    background = None
+    if text is None:
+        result = await check_message(message, state.assessor)
+        if isinstance(result, str):
+            text = result
+        else:
+            text = format_reply(result)
+            if token and message.chat.type == "private" and result.verdict == "likely_scam":
+                name = message.sender.first_name.strip() if message.sender else ""
+                name = name or "Someone you look out for"
+                alert = f"{name} received a likely scam ({SCAM_TYPES[result.scam_type]}). You may want to check in."
+                background = BackgroundTask(
+                    alert_guardian, state.guardians, token, message.chat.id, alert,
+                    update.update_id, state.alerted_updates,
+                )
     # Telegram can run a Bot API method directly from the webhook response.
     return JSONResponse(
-        {"method": "sendMessage", "chat_id": update.message.chat.id, "text": text},
+        {"method": "sendMessage", "chat_id": message.chat.id, "text": text},
         headers={"Cache-Control": "no-store"},
+        background=background,
     )

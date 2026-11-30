@@ -1,6 +1,6 @@
 # Second Look
 
-[Open the live app](https://second-look-1lk5.onrender.com)
+[Open the live app](https://second-look-1lk5.onrender.com) · [Open the Telegram bot](https://t.me/Secondlook_scamcheck_bot)
 
 Second Look checks messages for signs of a scam, explains what it found, and suggests what to do next.
 
@@ -31,6 +31,14 @@ FastAPI serves the page at `/`, its CSS and JavaScript under `/static/`, and the
 
 ## Connect a Telegram bot
 
-1. Set `TELEGRAM_WEBHOOK_SECRET` on the FastAPI service to a random value using letters, numbers, `_`, or `-`, then restart the service.
+1. Set `TELEGRAM_WEBHOOK_SECRET` on the FastAPI service to a random value using letters, numbers, `_`, or `-`. Set `TELEGRAM_BOT_TOKEN` to the token from BotFather to enable guardian alerts, then restart the service.
 2. Use your bot token to call Telegram's `setWebhook` method. Set `url` to the public HTTPS URL ending in `/telegram/webhook`, `secret_token` to the same secret, and `allowed_updates` to `["message"]`. Telegram sends the reply from the webhook response. [Telegram webhook documentation](https://core.telegram.org/bots/api#setwebhook)
 3. Open your bot in Telegram and send `/start` to see how messages are checked. Forward a text message or paste its text to get a reply in English.
+
+### Set up guardian alerts
+
+1. In a private chat with the bot, send `/guardian`. Share the one-time code privately with someone you trust. Asking for a new code cancels the old one.
+2. Ask that person to open their own private chat with the bot and type `/link <code>`. Each chat can be part of one guardian link at a time.
+3. When the bot marks a message as a likely scam, it alerts your guardian with your Telegram first name and the scam type. The alert leaves out the submitted message. Either person can send `/unlink` to remove the link. You can also use `/unlink` to cancel an unused code.
+
+The guardian database stores only chat IDs and pending link codes in `guardians.sqlite3`. Set `GUARDIAN_DB_PATH` to use another writable location. On Render's Free plan, the database resets on redeploy or restart, so users will need to link again. [Render Free plan limits](https://render.com/docs/free)
