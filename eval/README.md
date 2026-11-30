@@ -33,7 +33,21 @@ Public examples are a curated sample. Selection excluded conflicting normalized 
 
 The public corpora span different collection periods and channels. Several contain only one label in this sample, and sanitized links limit what the set can tell us about URL reputation and real lookalike domains. Family-impersonation openers can look ordinary without later context. Report public and synthetic results separately and report example counts alongside metrics. Neither subset represents real-world message prevalence.
 
-Run `pytest -q tests/test_eval_dataset.py` to validate the CSV with the evaluation runner's parser. Run `python eval/run_eval.py --out eval/reports/latest.md` to evaluate the bundled set.
+Run `pytest -q tests/test_eval_dataset.py` to validate the CSV with the evaluation runner's parser.
+
+## Run the evaluation
+
+```sh
+python eval/run_eval.py --mode rules --out eval/reports/rules.md
+python eval/run_eval.py --mode llm --limit 10 --out eval/reports/llm.md
+python eval/run_eval.py --mode hybrid --out eval/reports/latest.md
+```
+
+`rules` uses the app's local rules. `llm` uses the validated model verdict directly when available. `hybrid` is the default and uses the app's detector to combine rules and model evidence. Both LLM modes try configured providers in the [app's provider order](../README.md#deploy-to-render) and use local rules if none returns a usable assessment. Reports give separate coverage counts, precision, recall, F1, confusion tables, and error lists for LLM-assisted and rules-only rows. Compare metrics alongside row counts because provider failures can change which rows were scored in each group.
+
+`--limit N` evaluates the first N rows. The runner prints row progress and estimated time remaining to stderr. It waits at least `--interval` seconds between calls to each provider (15 by default). A 503 or timeout gets up to three attempts per provider, including the initial call, with exponentially longer delays between attempts. Rate limits trigger a provider cooldown.
+
+Every finished prediction, including a rules fallback, is committed to `eval/.cache/predictions.sqlite3`. Rerun with the same cache to resume. The cache is scoped by scoring mode, detector code, and configured models. It holds input hashes, verdicts, scores, and provider status. Use a fresh `--cache` path to rescore rows after a provider outage or quota reset.
 
 ## Public record locators
 

@@ -4,10 +4,11 @@ import sqlite3
 from pathlib import Path
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 from app.detector.contract import CheckRequest, CheckResponse, LLMStatus, Verdict
-from app.detector.llm import Assessor, RateLimited
+from app.detector.llm import Assessor, RateLimited, RawAssessment
 from eval import run_eval
 
 COLUMNS = ["message", "label", "scam_type", "source", "sender"]
@@ -57,16 +58,20 @@ def test_metrics_and_report_with_mocked_detector(tmp_path):
     assert detector.await_count == 6
     assert detector.await_args_list[0].args[0].message == 'private text, "quoted"\nsecond line'
     assert detector.await_args_list[1].args[0].sender == "private sender"
-    assert "| Overall | 6 | 2 | 50.00% | 33.33% | 40.00% |" in report
-    assert "| Type · `bank` | 4 | 2 | 50.00% | 50.00% | 50.00% |" in report
+    assert "- LLM rows — 5" in report
+    assert "- Rules-only rows — 1" in report
+    llm_report, rules_report = report.split("## Rules-only metrics")
+    assert "| Overall | 5 | 1 | 50.00% | 50.00% | 50.00% |" in llm_report
+    assert "| Type · `bank` | 3 | 1 | 50.00% | 100.00% | 66.67% |" in llm_report
     assert "| Type · `parcel` | 1 | 0 | 0.00% | 0.00% | 0.00% |" in report
     assert "| Source · `public` | 3 | 0 | 50.00% | 100.00% | 66.67% |" in report
     assert "| Source · `public:fixture` | 2 | 0 | 50.00% | 100.00% | 66.67% |" in report
-    assert "| Source · `synthetic` | 3 | 2 | 0.00% | 0.00% | 0.00% |" in report
-    assert "| scam | 1 | 1 | 1 |\n| legitimate | 1 | 1 | 1 |" in report
+    assert "| Source · `synthetic` | 2 | 1 | 0.00% | 0.00% | 0.00% |" in llm_report
+    assert "| scam | 1 | 0 | 1 |\n| legitimate | 1 | 1 | 1 |" in llm_report
     assert "- `rate_limited` — 1" in report
-    assert "| Overall | 1 | 1 | 0.00% | 0.00% | 0.00% |" in report
-    assert "| `job` | scam |\n| `bank` | scam |" in report
+    assert "| Overall | 1 | 1 | 0.00% | 0.00% | 0.00% |" in rules_report
+    assert "| `job` | scam |" in llm_report
+    assert "| `bank` | scam |" in rules_report
     assert "private" not in report
     assert b"private" not in cache.read_bytes()
 
@@ -90,7 +95,34 @@ def test_worst_errors_are_ranked_and_limited_per_label():
     ]
 
 
-def test_cache_is_reused_and_provider_requests_are_paced(tmp_path, monkeypatch):
+def test_cache_resumes_after_interruption_and_preserves_fallback(tmp_path):
+    first = run_eval.Example(CheckRequest(message="first"), "scam", "bank", "synthetic")
+    other_sender = run_eval.Example(
+        CheckRequest(message="first", sender="other"), "legitimate", "bank", "public:fixture",
+    )
+    last = run_eval.Example(CheckRequest(message="last"), "scam", "bank", "synthetic")
+    used = result("likely_scam", 0.8)
+    fallback = result("suspicious", 0.4, "rate_limited")
+    detector = AsyncMock(side_effect=[used, fallback, KeyboardInterrupt, used, used])
+    cache = tmp_path / "cache.sqlite3"
+
+    def evaluate(examples, namespace):
+        return asyncio.run(run_eval.evaluate(examples, Assessor(AsyncMock(), namespace), cache, detector=detector))
+
+    with pytest.raises(KeyboardInterrupt):
+        evaluate([first, first, other_sender, last], "model:v1")
+    resumed = evaluate([first, other_sender, last], "model:v1")
+    assert [row.llm_status for row in resumed] == ["used", "rate_limited", "used"]
+    assert [call.args[0] for call in detector.await_args_list] == [
+        first.request, other_sender.request, last.request, last.request,
+    ]
+    evaluate([first], "model:v2")
+    with sqlite3.connect(cache) as db:
+        assert db.execute("SELECT count(*) FROM predictions").fetchone() == (4,)
+
+
+@pytest.mark.parametrize("fallback_available", [True, False])
+def test_eval_retries_transient_failures_then_falls_back(tmp_path, monkeypatch, fallback_available):
     clock = 50.0
     waits = []
 
@@ -99,39 +131,68 @@ def test_cache_is_reused_and_provider_requests_are_paced(tmp_path, monkeypatch):
         waits.append(delay)
         clock += delay
 
-    monkeypatch.setattr(run_eval, "monotonic", lambda: clock)
+    monkeypatch.setattr("app.detector.llm.monotonic", lambda: clock)
     monkeypatch.setattr(run_eval.asyncio, "sleep", sleep)
-    cached = run_eval.Example(CheckRequest(message="first"), "scam", "bank", "synthetic")
-    other_sender = run_eval.Example(
-        CheckRequest(message="first", sender="other"), "legitimate", "bank", "public:fixture",
+    primary = AsyncMock(side_effect=[
+        httpx.HTTPStatusError("unavailable", request=httpx.Request("POST", "https://example.test"),
+                              response=httpx.Response(503)),
+        httpx.ReadTimeout("slow"),
+        httpx.HTTPStatusError("deadline", request=httpx.Request("POST", "https://example.test"),
+                              response=httpx.Response(504)),
+    ])
+    fallback = AsyncMock(return_value=RawAssessment(verdict="likely_safe", scam_type="unknown", tactics=[]))
+    example = run_eval.Example(CheckRequest(message="Hello"), "legitimate", "bank", "synthetic")
+    assessor = Assessor(
+        primary, fallback=fallback if fallback_available else None, retries=True, interval=4,
     )
-    retry = run_eval.Example(CheckRequest(message="retry"), "scam", "bank", "synthetic")
-    used = result("likely_scam", 0.8)
-    fallback = result("suspicious", 0.4, "rate_limited")
-    detector = AsyncMock(side_effect=[used, used, fallback, used, used])
-    provider = AsyncMock(side_effect=AssertionError("Mocked detector should handle the call"))
-    cache = tmp_path / "cache.sqlite3"
+    prediction, = asyncio.run(run_eval.evaluate([example], assessor, tmp_path / "cache.sqlite3", mode="llm"))
+    assert primary.await_count == 3
+    assert waits == [4.0, 8.0]
+    if fallback_available:
+        fallback.assert_awaited_once_with("Hello")
+        assert prediction == run_eval.Prediction("likely_safe", 0.0, "used")
+    else:
+        fallback.assert_not_awaited()
+        assert prediction == run_eval.Prediction("suspicious", 0.4, "timeout")
 
-    def evaluate(examples, namespace):
-        return asyncio.run(run_eval.evaluate(
-            examples, Assessor(provider, namespace), cache, detector=detector,
-        ))
 
-    first = evaluate([cached, cached, other_sender, retry], "model:v1")
-    assert [prediction.llm_status for prediction in first] == ["used", "used", "used", "rate_limited"]
-    assert waits == [15.0, 15.0]
-    assert [call.args[0] for call in detector.await_args_list] == [
-        cached.request, other_sender.request, retry.request,
+def test_eval_retries_can_recover_and_requests_are_paced(tmp_path, monkeypatch):
+    clock = 50.0
+    waits = []
+
+    async def sleep(delay):
+        nonlocal clock
+        waits.append(delay)
+        clock += delay
+
+    monkeypatch.setattr("app.detector.llm.monotonic", lambda: clock)
+    monkeypatch.setattr(run_eval.asyncio, "sleep", sleep)
+    safe = RawAssessment(verdict="likely_safe", scam_type="unknown", tactics=[])
+    provider = AsyncMock(side_effect=[TimeoutError, safe, safe])
+    fallback = AsyncMock(side_effect=AssertionError("Primary recovered"))
+    assessor = Assessor(provider, fallback=fallback, retries=True, interval=15)
+    examples = [
+        run_eval.Example(CheckRequest(message=message), "legitimate", "bank", "synthetic")
+        for message in ("Hello", "Hi")
     ]
-    second = evaluate([cached, other_sender, retry], "model:v1")
-    assert all(prediction.llm_status == "used" for prediction in second)
-    assert detector.await_count == 4
-    assert waits == [15.0, 15.0]
-    evaluate([cached], "model:v2")
-    assert detector.await_count == 5
-    with sqlite3.connect(cache) as db:
-        assert db.execute("SELECT count(*) FROM predictions").fetchone() == (4,)
-    provider.assert_not_awaited()
+    predictions = asyncio.run(run_eval.evaluate(examples, assessor, tmp_path / "cache.sqlite3"))
+    assert predictions == [run_eval.Prediction("likely_safe", 0.0, "used")] * 2
+    assert [call.args[0] for call in provider.await_args_list] == ["Hello", "Hello", "Hi"]
+    fallback.assert_not_awaited()
+    assert waits == [15, 15]
+
+
+def test_modes_score_differently_and_do_not_share_cached_predictions(tmp_path):
+    example = run_eval.Example(CheckRequest(message="Go to https://secure.paypa1.com."), "scam", "bank", "synthetic")
+    provider = AsyncMock(return_value=RawAssessment(verdict="likely_safe", scam_type="unknown", tactics=[]))
+    cache = tmp_path / "cache.sqlite3"
+    for mode, expected in (
+        ("rules", run_eval.Prediction("likely_scam", 0.8, "not_configured")),
+        ("llm", run_eval.Prediction("likely_safe", 0.0, "used")),
+        ("hybrid", run_eval.Prediction("likely_scam", 0.8, "used")),
+    ):
+        assert asyncio.run(run_eval.evaluate([example], Assessor(provider), cache, mode=mode)) == [expected]
+    assert provider.await_count == 2
 
 
 def test_real_detector_falls_back_on_mocked_provider_rate_limit(tmp_path):
@@ -141,10 +202,40 @@ def test_real_detector_falls_back_on_mocked_provider_rate_limit(tmp_path):
         for text in ("Hello", "Hi")
     ]
     predictions = asyncio.run(run_eval.evaluate(
-        examples, Assessor(provider), tmp_path / "cache.sqlite3", interval=0.001,
+        examples, Assessor(provider, retries=True, interval=0.001), tmp_path / "cache.sqlite3",
     ))
     provider.assert_awaited_once_with("Hello")
     assert predictions == [run_eval.Prediction("suspicious", 0.4, "rate_limited")] * 2
+
+
+def test_cli_limit_progress_and_resume(tmp_path, monkeypatch, capsys):
+    dataset = tmp_path / "eval.csv"
+    report = tmp_path / "latest.md"
+    cache = tmp_path / "cache.sqlite3"
+    write_csv(dataset, [
+        ("Hello", "legitimate", "bank", "synthetic", ""),
+        ("Private text", "scam", "bank", "synthetic", ""),
+    ])
+    provider = AsyncMock(return_value=RawAssessment(verdict="likely_safe", scam_type="unknown", tactics=[]))
+    factory_calls = []
+
+    def factory(**kwargs):
+        factory_calls.append(kwargs)
+        return Assessor(provider, **kwargs)
+
+    monkeypatch.setattr(run_eval, "configured_assessor", factory)
+    monkeypatch.setattr(run_eval, "load_dotenv", lambda _path: None)
+    args = ["--data", str(dataset), "--out", str(report), "--cache", str(cache), "--mode", "llm"]
+    assert run_eval.main([*args, "--limit", "1", "--interval", "0.1"]) == 0
+    assert "row 1/1 | ETA 0s | scored" in capsys.readouterr().err
+    assert "Mode `llm` · Rows evaluated 1" in report.read_text(encoding="utf-8")
+    assert run_eval.main(args) == 0
+    progress = capsys.readouterr().err
+    assert "row 1/2 | ETA estimating | cached" in progress
+    assert "row 2/2 | ETA 0s | scored" in progress
+    assert "Private text" not in progress
+    assert [call.args[0] for call in provider.await_args_list] == ["Hello", "Private text"]
+    assert factory_calls == [{"retries": True, "interval": 0.1}, {"retries": True, "interval": 15.0}]
 
 
 @pytest.mark.parametrize("row, error", [
