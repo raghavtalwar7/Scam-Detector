@@ -95,16 +95,18 @@ def read_examples(path: Path) -> list[Example]:
     examples = []
     with path.open(newline="", encoding="utf-8-sig") as file:
         reader = csv.DictReader(file, strict=True)
-        required = {"message", "label", "scam_type", "source"}
         columns = reader.fieldnames or []
+        message_column = "message" if "message" in columns else "text"
+        type_column = "scam_type" if "scam_type" in columns else "type"
+        required = {message_column, "label", type_column, "source"}
         if not required.issubset(columns) or len(set(columns)) != len(columns):
-            raise DatasetError("CSV requires unique message, label, scam_type, and source columns.")
+            raise DatasetError("CSV requires unique text (or message), label, type (or scam_type), and source columns.")
         for row in reader:
             line = reader.line_num
             if None in row or None in row.values():
                 raise DatasetError(f"CSV line {line} has the wrong number of fields.")
             label = row["label"].strip()
-            scam_type = row["scam_type"].strip()
+            scam_type = row[type_column].strip()
             source = row["source"].strip()
             if label not in LABELS:
                 raise DatasetError(f"CSV line {line} requires a scam or legitimate label.")
@@ -114,7 +116,7 @@ def read_examples(path: Path) -> list[Example]:
             if source != "synthetic" and not (prefix == "public" and TAG.fullmatch(name)):
                 raise DatasetError(f"CSV line {line} requires source public:<dataset> or synthetic.")
             try:
-                request = CheckRequest(message=row["message"], sender=row.get("sender") or None)
+                request = CheckRequest(message=row[message_column], sender=row.get("sender") or None)
             except ValidationError:
                 raise DatasetError(f"CSV line {line} has an invalid message or sender.") from None
             examples.append(Example(request, label, scam_type, source))
@@ -268,8 +270,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__,
         epilog=(
-            "CSV columns are message, label (scam or legitimate), scam_type (a slug), "
-            "source (public:<dataset> or synthetic), and optional sender."
+            "CSV columns are text, label (scam or legitimate), type (a slug), "
+            "source (public:<dataset> or synthetic), and optional sender. "
+            "The aliases message and scam_type are also accepted."
         ),
     )
     parser.add_argument("--data", type=Path, default=DEFAULT_DATA, help="Labelled CSV")
