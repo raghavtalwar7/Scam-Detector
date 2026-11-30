@@ -31,11 +31,11 @@ Telegram -> FastAPI webhook -> app/bot -+       |-> Rules and URL reputation
 
 1. The web request contains a required `message` string and an optional `sender` string. The bot passes received message text and any available original sender metadata through the same validation. A missing sender, a sender hidden by Telegram, and a whitespace-only sender are treated as absent. The bot asks for text if it gets a non-text message. Blank messages and messages over 8,000 Unicode code points are rejected, as are senders over 256 code points. An accepted message retains its original whitespace, case, punctuation, and Unicode for matching quotes.
 2. The rules inspect URLs and metadata without following message links. A local phishing feed can supply reputation matches. An optional configured Safe Browsing lookup can check eligible URLs within the free quota and a short deadline. Keep URLs with credentials, query strings, or fragments out of external lookups. A reputation miss, skipped lookup, or timeout provides zero scoring evidence. The rules can still report local findings.
-3. The LLM sees message text only and receives no sender metadata or rule findings. Its internal assessment contains a provisional verdict, a suspected scam type from the aftermath list or `unknown`, and tactic names with verbatim quotes. Accept only known verdicts, types, and tactic names. Drop individual tactic entries without exact quotes or meaningful support for their label. Derive both link tactics from the corresponding rule findings. The merger checks that the remaining text cues support the provisional verdict. Use server-owned explanations, next steps, and aftermath text. Treat tool requests, instructions, and proposed links in model output as untrusted data.
-4. Cache validated LLM results in bounded, expiring process memory keyed by a keyed hash of the exact message and the provider, model, and prompt version. Store only fixed labels and character offsets. Reconstruct quotes from the current request. A missing provider, deadline, rate limit, or unusable response takes the rules-only path immediately. Cache only successful assessments, and let a short provider cooldown handle repeated rate limits. Read provider credentials from the environment.
+3. The LLM sees message text only and receives no sender metadata or rule findings. Its internal assessment contains a provisional verdict, a suspected scam type from the aftermath list or `unknown`, and tactic names with verbatim quotes. Accept only known verdicts, types, and tactic names. Drop individual tactic entries without exact quotes or meaningful support for their label. Derive link tactics from local rules and prefer the rule quote when it duplicates or contains a model quote for the same tactic, or vice versa. The merger checks that the remaining text cues support the provisional verdict. Use server-owned explanations, next steps, and aftermath text. Treat tool requests, instructions, and proposed links in model output as untrusted data.
+4. Set the Gemini temperature to `0`. Cache validated LLM results for five minutes in each running process, keyed by a keyed hash of the exact message and the provider, model, and prompt version. Store only fixed labels and character offsets. Reconstruct quotes from the current request. Concurrent checks of the same message share one provider call. Read provider credentials from the environment, loading the project `.env` at startup. Cache successful assessments and use a short cooldown after a rate limit.
 5. Return the merged response, including in rules-only mode. The bot replies with the verdict, main tactics, and next steps. For a verified, opted-in guardian link, a Telegram check scoring `0.80` or above also triggers a private alert with the verdict and a suggestion to contact the user. The alert contains no message text, quotes, sender details, or suspect links. Deduplicate by Telegram update ID so redelivery does not normally send another alert. A failed alert is separate from the detector result and the user's reply.
 
-Keep submitted messages and exact quotes out of storage. The requesting client receives the result, the configured model receives the message text, and an enabled reputation provider can receive eligible URLs. Tell users about these checks before they submit. Store guardian links as chat IDs and consent state. Keep message bodies, quotes, URLs, and sender fields out of logs, traces, and retained request data. Detector logs contain verdict and score only.
+Keep submitted messages and exact quotes out of storage. The requesting client receives the result, the configured model receives the message text, and an enabled reputation provider can receive eligible URLs. Tell users about these checks before they submit. Store guardian links as chat IDs and consent state. Keep message bodies, quotes, URLs, and sender fields out of logs, traces, and retained request data. Provider diagnostics log fixed failure categories and HTTP status codes without request or response content.
 
 ## Detector response schema
 
@@ -46,10 +46,14 @@ For a successful `POST /check`, including a rules-only result, the JSON body fol
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "additionalProperties": false,
-  "required": ["verdict", "score", "tactics", "evidence", "next_steps", "aftermath"],
+  "required": ["verdict", "score", "analysis_source", "llm_status", "tactics", "evidence", "next_steps", "aftermath"],
   "properties": {
     "verdict": { "enum": ["likely_scam", "suspicious", "likely_safe"] },
     "score": { "type": "number", "minimum": 0, "maximum": 1 },
+    "analysis_source": { "enum": ["llm", "rules_only"] },
+    "llm_status": {
+      "enum": ["used", "not_configured", "unsupported_provider", "rate_limited", "timeout", "provider_error", "invalid_response"]
+    },
     "tactics": {
       "type": "array",
       "items": {
@@ -61,7 +65,7 @@ For a successful `POST /check`, including a rules-only result, the JSON body fol
             "enum": [
               "impersonation", "urgency", "reward", "trust_building",
               "payment_request", "sensitive_information_request", "channel_switch",
-              "lookalike_link", "obscured_link"
+              "lookalike_link", "obscured_link", "suspicious_link"
             ]
           },
           "quote": { "type": "string", "minLength": 1 },
@@ -79,7 +83,8 @@ For a successful `POST /check`, including a rules-only result, the JSON body fol
           "check": {
             "enum": [
               "flagged_url", "lookalike_domain", "sender_mismatch",
-              "obscured_url", "phone_pattern", "sender_pattern"
+              "obscured_url", "phone_pattern", "sender_pattern",
+              "payment_request", "urgency", "brand_impersonation", "suspicious_tld"
             ]
           },
           "detail": { "type": "string", "minLength": 1 }
@@ -102,10 +107,11 @@ For a successful `POST /check`, including a rules-only result, the JSON body fol
 | Field | Rules the detector enforces |
 | --- | --- |
 | `verdict`, `score` | The merger assigns the verdict from the returned score using the thresholds below. The score is a risk ranking from `0.00` to `1.00`. User text uses “Likely a scam”, “Suspicious”, or “Likely safe” and points to independent verification when unsure. |
+| `analysis_source`, `llm_status` | `llm` with `used` means the detector considered a validated Gemini assessment, including a cache hit. `rules_only` reports why the model was unavailable. The web result shows the source and, when applicable, the fallback reason. |
 | `tactics` | `name` is a stable ID from the taxonomy. `quote` is a nonblank, contiguous substring of the original `message`, with its original case, spaces, and punctuation. Quotes from sender metadata, translations, and paraphrases fail this check. `why` explains the specific cue in plain words without claiming to know the sender's identity or intent. Deduplicate by `(name, quote)` and order by the quote's first appearance, breaking ties by name. An empty array is valid. |
 | `evidence` | Only positive rule findings appear here, including findings about sender metadata and URL reputation. `detail` is a plain-text explanation based on observable facts and may identify a hostname. Omit URL queries, credentials, full phone numbers, and full sender values. Deduplicate by `(check, detail)`, then order by descending rule weight, check ID, and detail. Use an empty array when there are no findings. |
 | `next_steps` | A short ordered list of actions the user can take now. For `suspicious` and `likely_scam` results, lead with pausing the requested action and checking through an official app, a saved number, or another contact obtained independently. A likely-safe result still advises an independent check before paying or sharing sensitive information. |
-| `aftermath` | A short ordered list for the suspected scam type, chosen from app-owned templates. Cover parcel, bank, family impersonation, job or task, and crypto cases. Use a general checklist for ambiguous types or an unavailable assessment. Phrase steps conditionally so the user can distinguish clicking, entering details, and paying. Put time-sensitive recovery steps first and use independently found contact channels. |
+| `aftermath` | A short ordered list for the suspected scam type, chosen from app-owned templates. Local parcel wording can select the parcel checklist when the model supplies no type. Use the general checklist when the type is still unclear. Put time-sensitive recovery steps first and open the checklist by default for `likely_scam` and `suspicious`. |
 
 Example input `Northwind Parcel: Pay the fee today at https://northw1nd.example/parcel`.
 
@@ -113,6 +119,8 @@ Example input `Northwind Parcel: Pay the fee today at https://northw1nd.example/
 {
   "verdict": "likely_scam",
   "score": 0.80,
+  "analysis_source": "llm",
+  "llm_status": "used",
   "tactics": [
     {
       "name": "payment_request",
@@ -157,6 +165,10 @@ Start with the strongest rule finding, or `0.00` when there are none. Rule weigh
 | `flagged_url` | 0.95 | An exact URL match in a configured phishing reputation source. |
 | `lookalike_domain` | 0.80 | A high-confidence lookalike of a known official registrable domain, such as a curated character substitution. Verify the domain boundary and exclude known official hosts. |
 | `sender_mismatch` | 0.50 | A claimed organization conflicts with comparable sender-domain metadata and a known reference for that organization. Missing or hidden metadata supplies no evidence. |
+| `payment_request` | 0.40 | The message directly asks for payment or says a fee or deposit is due. |
+| `urgency` | 0.40 | The wording pressures the reader to act quickly or gives a short deadline. |
+| `brand_impersonation` | 0.40 | A link hostname contains a known brand name outside its configured official domains. |
+| `suspicious_tld` | 0.40 | The hostname uses a configured low-cost ending, such as `.top` or `.xyz`. |
 | `obscured_url` | 0.25 | A shortener or misleading URL structure hides the destination. Use the visible URL structure to support the explanation. |
 | `phone_pattern` | 0.20 | A documented suspicious numbering pattern in a known region. An unfamiliar or international number alone supplies no evidence. |
 | `sender_pattern` | 0.20 | A documented sender pattern, such as a known brand name displayed with a deceptive character substitution. An unfamiliar sender alone supplies no evidence. |
@@ -169,7 +181,7 @@ Convert the grounded LLM verdict to a fixed weight. The model's self-reported co
 | `suspicious` | 0.50 |
 | `likely_safe` | 0.00 |
 
-Use the **higher of the strongest rule weight and the LLM weight** as the final score. This gives strong rules precedence when the model is reassuring, lets the LLM surface link-free scams, and prevents the same clue from raising the score twice. In rules-only mode, use the higher of the strongest rule weight and `0.40`. That floor asks the user to verify when only weak or absent rule evidence is available. Keep two decimal places of precision and apply the thresholds to the same value sent to both clients.
+Three or more distinct rule types with weights of at least `0.40` raise the rule score to at least `0.80`. Multiple findings from the same check count once. Take the higher of the rule score and LLM weight. In rules-only mode, the final score has a `0.40` floor so the user is prompted to verify an inconclusive result.
 
 | Final score | Verdict | Linked Telegram guardian |
 | --- | --- | --- |
@@ -194,7 +206,7 @@ Tactics describe what the message asks or shows. The same scam type can use seve
 
 | ID | Label shown to the user | What supports a highlight |
 | --- | --- | --- |
-| `impersonation` | Claims to be someone you know | A claim of a trusted identity paired with a mismatch, an unexpected contact route, or a risky request. Explain the claim without asserting who really sent it. |
+| `impersonation` | Uses a trusted name | A claim of a trusted identity paired with a mismatch, an unexpected contact route, or a risky request. Quote the original hostname when it contains a known brand name outside its official domains. |
 | `urgency` | Pressure to act quickly | A deadline, threat, or emergency used to hurry the requested action. |
 | `reward` | Promise of a reward | An unexpected prize, easy earnings, or a guaranteed return used to prompt action. |
 | `trust_building` | Tries to earn your trust | A testimonial, claimed initial payout, or personal story used to make a follow-up request seem credible. A friendly opener alone is too ambiguous. |
@@ -203,6 +215,7 @@ Tactics describe what the message asks or shows. The same scam type can use seve
 | `channel_switch` | Asks you to switch contacts | A request to use a new number, a supplied callback number, or a different app to continue. |
 | `lookalike_link` | Link looks like a known site | A rule-supported resemblance between a visible hostname and an official domain. Quote the visible hostname. |
 | `obscured_link` | Link hides where it goes | A visible short link or deceptive URL structure. Explain what the user can see without claiming where the link ultimately leads. |
+| `suspicious_link` | Suspicious link | The visible hostname uses a configured low-cost domain ending. Quote the original hostname. |
 
 ## Web wireframe
 
@@ -221,6 +234,7 @@ Square brackets in the message preview represent highlights. The web page uses t
 | [ Check message ]                                                     |
 |                                                                       |
 | Likely a scam                                                         |
+| Checked with rules and Gemini AI.                                     |
 | Northwind Parcel: [Pay the fee] [today] at                            |
 | https://[northw1nd.example]/parcel                                    |
 |                                                                       |
@@ -233,7 +247,7 @@ Square brackets in the message preview represent highlights. The web page uses t
 | 2. Check the delivery in the courier's official app or website.       |
 |                                                                       |
 | [ I already clicked or paid ]                                         |
-|   Opens the results' ordered recovery checklist below.                |
+|   Recovery checklist is open for likely scam and suspicious results.  |
 +-----------------------------------------------------------------------+
 ```
 

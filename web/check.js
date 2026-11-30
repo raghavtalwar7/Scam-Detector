@@ -4,7 +4,7 @@ const verdicts = {
   likely_safe: "Likely safe",
 };
 const labels = {
-  impersonation: "Claims to be someone you know",
+  impersonation: "Uses a trusted name",
   urgency: "Pressure to act quickly",
   reward: "Promise of a reward",
   trust_building: "Tries to earn your trust",
@@ -13,6 +13,15 @@ const labels = {
   channel_switch: "Asks you to switch contacts",
   lookalike_link: "Link looks like a known site",
   obscured_link: "Link hides where it goes",
+  suspicious_link: "Suspicious link",
+};
+const rulesOnlyReasons = {
+  not_configured: "The AI check isn’t set up.",
+  unsupported_provider: "The AI check isn’t set up.",
+  rate_limited: "The AI check has reached its request limit.",
+  timeout: "The AI check took too long.",
+  provider_error: "The AI check is unavailable.",
+  invalid_response: "The AI check returned an unusable result.",
 };
 
 const byId = (id) => document.getElementById(id);
@@ -85,15 +94,22 @@ form.addEventListener("submit", async (event) => {
     const data = await response.json();
     const heading = byId("verdict");
     heading.textContent = verdicts[data.verdict];
+    const reason = rulesOnlyReasons[data.llm_status] ?? "";
+    byId("analysis-source").textContent = data.analysis_source === "llm"
+      ? "Checked with rules and Gemini AI."
+      : `Checked with rules only. ${reason}`.trim();
     highlight(message, data.tactics);
     const clues = data.tactics.map(({ name, quote, why }) => labels[name] + " — “" + quote + "” " + why);
-    clues.push(...data.evidence.map(({ detail }) => detail));
+    const explanations = new Set(data.tactics.map(({ why }) => why));
+    for (const { detail } of data.evidence) {
+      if (!explanations.has(detail)) clues.push(detail);
+    }
     renderList("clues", clues);
     byId("explanations").hidden = !clues.length;
     byId("uncertain").hidden = clues.length > 0 || data.verdict !== "suspicious";
     renderList("next-steps", data.next_steps);
     renderList("aftermath", data.aftermath);
-    byId("recovery").open = false;
+    byId("recovery").open = data.verdict === "likely_scam" || data.verdict === "suspicious";
     statusMessage.textContent = "";
     result.hidden = false;
     heading.focus();

@@ -26,7 +26,10 @@ def assessment(verdict, tactics=(), scam_type="unknown"):
 def test_live_routes(client_and_provider):
     client, provider = client_and_provider
     assert client.get("/health").json() == {"status": "ok"}
-    assert 'id="check-form"' in client.get("/").text
+    page = client.get("/").text
+    assert 'id="check-form"' in page
+    assert 'id="analysis-source"' in page
+    assert 'id="aftermath"' in page
     assert client.get("/static/check.js").status_code == 200
     provider.assert_not_awaited()
 
@@ -45,7 +48,10 @@ def test_family_scam_grounds_highlights_and_caches_assessment(client_and_provide
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     data = response.json()
-    assert set(data) == {"verdict", "score", "tactics", "evidence", "next_steps", "aftermath"}
+    assert set(data) == {
+        "verdict", "score", "analysis_source", "llm_status", "tactics", "evidence", "next_steps", "aftermath",
+    }
+    assert (data["analysis_source"], data["llm_status"]) == ("llm", "used")
     assert (data["verdict"], data["score"]) == ("likely_scam", 0.80)
     assert [item["quote"] for item in data["tactics"]] == ["new number!", payment["quote"]]
     assert "saved number" in data["aftermath"][0]
@@ -86,7 +92,9 @@ def test_lookalike_subdomains_keep_original_host_quote(client_and_provider, host
     assert result["tactics"][0]["quote"] == host
 
 
-@pytest.mark.parametrize("host", ["www.paypal.com", "paypa1.com.example", "notpaypa1.com"])
+@pytest.mark.parametrize("host", [
+    "www.paypal.com", "paypa1.com.example", "notpaypa1.com", "mijn.postnl.nl", "www.postnl.be", "postnl.com",
+])
 def test_official_and_unrelated_hosts_do_not_trigger_rule(client_and_provider, host):
     client, provider = client_and_provider
     provider.return_value = assessment("likely_safe")
@@ -105,12 +113,19 @@ def test_overlapping_cues_cannot_corroborate(client_and_provider):
     assert result["score"] == 0.50
 
 
-@pytest.mark.parametrize("failure", [httpx.ReadTimeout("timeout"), ValueError("invalid JSON")])
-def test_provider_failure_falls_back(client_and_provider, failure):
+@pytest.mark.parametrize(("failure", "status"), [
+    (httpx.ReadTimeout("private detail"), "timeout"), (ValueError("private detail"), "invalid_response"),
+])
+def test_provider_failure_falls_back(client_and_provider, failure, status, caplog):
     client, provider = client_and_provider
     provider.side_effect = failure
     result = client.post("/check", json={"message": "About our next appointment"}).json()
     assert (result["verdict"], result["score"]) == ("suspicious", 0.40)
+    assert (result["analysis_source"], result["llm_status"]) == ("rules_only", status)
+    assert result["aftermath"]
+    assert status in caplog.text
+    assert "private detail" not in caplog.text
+    assert "About our next appointment" not in caplog.text
 
 
 def test_rate_limit_cools_down_but_rules_still_run(client_and_provider):
@@ -119,6 +134,7 @@ def test_rate_limit_cools_down_but_rules_still_run(client_and_provider):
     assert client.post("/check", json={"message": "Hello there."}).json()["score"] == 0.40
     result = client.post("/check", json={"message": "https://paypa1.com/"}).json()
     assert result["score"] == 0.80
+    assert (result["analysis_source"], result["llm_status"]) == ("rules_only", "rate_limited")
     provider.assert_awaited_once()
 
 
@@ -152,3 +168,23 @@ def test_rule_parsing_does_not_cache_submitted_urls():
     message = "https://account:example@ordinary.example/path?private=example#fragment"
     assert url_findings(message) == []
     assert urlsplit.cache_info() == cache_before
+
+
+@pytest.mark.parametrize(("message", "verdict", "expected_checks"), [
+    ("Pay the fee within 24 hours at https://postnl-redelivery.example/pay", "likely_scam",
+     {"payment_request", "urgency", "brand_impersonation"}),
+    ("Pay the fee within 24 hours at https://track.postnl.nl", "suspicious", {"payment_request", "urgency"}),
+    ("See https://one.xyz, https://two.top and https://three.icu", "suspicious", {"suspicious_tld"}),
+    ("See https://postnl.nl.example", "suspicious", {"brand_impersonation"}),
+    ("See https://example.org/postnl-redelivery.top/act-now?pay=fee", "likely_safe", set()),
+    ("No fee is required. We already paid the last invoice.", "likely_safe", set()),
+])
+def test_rules_count_distinct_signals_and_check_the_actual_host(
+    client_and_provider, message, verdict, expected_checks,
+):
+    client, provider = client_and_provider
+    provider.return_value = assessment("likely_safe")
+    result = client.post("/check", json={"message": message}).json()
+    assert result["verdict"] == verdict
+    assert {item["check"] for item in result["evidence"]} == expected_checks
+    assert all(item["quote"] in message for item in result["tactics"])

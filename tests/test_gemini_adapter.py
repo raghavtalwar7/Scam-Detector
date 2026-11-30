@@ -1,10 +1,19 @@
+import asyncio
 import json
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api import app
+from app import api
+from app.detector.llm import Assessor, RawAssessment
+
+app = api.app
+POSTNL_MESSAGE = (
+    "Your parcel could not be delivered. Pay the €1.99 redelivery "
+    "fee within 24 hours: http://postnl-redelivery.top/pay"
+)
 
 
 @pytest.fixture
@@ -70,6 +79,7 @@ def test_gemini_http_request_and_response(mock_gemini):
     assert body["contents"] == [{"parts": [{"text": message}]}]
     assert "untrusted message data" in body["systemInstruction"]["parts"][0]["text"]
     config = body["generationConfig"]
+    assert config["temperature"] == 0
     assert config["responseMimeType"] == "application/json"
     schema = config["responseJsonSchema"]
     assert set(schema["required"]) == set(assessment)
@@ -87,13 +97,13 @@ def test_gemini_http_429_starts_cooldown(mock_gemini):
     assert len(requests) == 1
 
 
-@pytest.mark.parametrize("reply", [
-    gemini_reply("not JSON"),
-    gemini_reply("{}", finish_reason="MAX_TOKENS"),
-    httpx.Response(200, json={"candidates": []}),
-    httpx.Response(503),
+@pytest.mark.parametrize(("reply", "status"), [
+    (gemini_reply("not JSON"), "invalid_response"),
+    (gemini_reply("{}", finish_reason="MAX_TOKENS"), "invalid_response"),
+    (httpx.Response(200, json={"candidates": []}), "invalid_response"),
+    (httpx.Response(503), "provider_error"),
 ])
-def test_gemini_unusable_http_responses_use_rules(mock_gemini, reply):
+def test_gemini_unusable_http_responses_use_rules(mock_gemini, reply, status):
     requests = mock_gemini(reply)
     with TestClient(app) as client:
         response = client.post("/check", json={"message": "Go to https://secure.paypa1.com."})
@@ -101,5 +111,69 @@ def test_gemini_unusable_http_responses_use_rules(mock_gemini, reply):
     assert response.status_code == 200
     result = response.json()
     assert (result["verdict"], result["score"]) == ("likely_scam", 0.80)
+    assert (result["analysis_source"], result["llm_status"]) == ("rules_only", status)
     assert [tactic["quote"] for tactic in result["tactics"]] == ["secure.paypa1.com"]
     assert len(requests) == 1
+
+
+@pytest.mark.parametrize(("status", "source"), [
+    ("used", "llm"), ("rate_limited", "rules_only"), ("not_configured", "rules_only"),
+])
+def test_postnl_redelivery_verdict_is_repeatable(mock_gemini, monkeypatch, tmp_path, status, source):
+    monkeypatch.setattr(api, "ROOT", tmp_path)
+    monkeypatch.delenv("LLM_PROVIDER")
+    monkeypatch.delenv("GEMINI_API_KEY")
+    env = "LLM_PROVIDER=gemini\n"
+    if status != "not_configured":
+        env += "GEMINI_API_KEY=from-dotenv\n"
+    (tmp_path / ".env").write_text(env)
+    # Return only a partial finding to reproduce the original inconsistent result.
+    reply = gemini_reply(json.dumps({
+        "verdict": "suspicious", "scam_type": "unknown",
+        "tactics": [{"name": "urgency", "quote": "24 hours"}],
+    }))
+    requests = mock_gemini(httpx.Response(429) if status == "rate_limited" else reply)
+
+    with TestClient(app) as client:
+        response = client.post("/check", json={"message": POSTNL_MESSAGE})
+        assert response.status_code == 200
+        result = response.json()
+        assert client.post("/check", json={"message": POSTNL_MESSAGE}).json() == result
+
+    assert (result["verdict"], result["score"]) == ("likely_scam", 0.80)
+    assert (result["analysis_source"], result["llm_status"]) == (source, status)
+    assert len(result["tactics"]) == 4
+    assert {item["name"]: item["quote"] for item in result["tactics"]} == {
+        "payment_request": "Pay the €1.99 redelivery fee",
+        "urgency": "within 24 hours",
+        "impersonation": "postnl-redelivery.top",
+        "suspicious_link": "postnl-redelivery.top",
+    }
+    assert all(item["quote"] in POSTNL_MESSAGE for item in result["tactics"])
+    evidence = {item["check"]: item["detail"] for item in result["evidence"]}
+    assert evidence.keys() == {"payment_request", "urgency", "brand_impersonation", "suspicious_tld"}
+    assert "PostNL" in evidence["brand_impersonation"]
+    assert ".top" in evidence["suspicious_tld"]
+    assert "card provider" in result["aftermath"][0]
+    if status == "not_configured":
+        assert not requests
+    else:
+        request, = requests
+        assert request.headers["x-goog-api-key"] == "from-dotenv"
+        assert json.loads(request.content)["generationConfig"]["temperature"] == 0
+
+
+def test_concurrent_checks_share_one_assessment():
+    async def assess(_message: str) -> RawAssessment:
+        await asyncio.sleep(0)
+        return RawAssessment(verdict="likely_safe", scam_type="unknown", tactics=[])
+
+    async def check_twice() -> None:
+        provider = AsyncMock(side_effect=assess)
+        assessor = Assessor(provider)
+        first, second = await asyncio.gather(assessor.assess(POSTNL_MESSAGE), assessor.assess(POSTNL_MESSAGE))
+        assert first == second
+        assert first[1] == "used"
+        provider.assert_awaited_once_with(POSTNL_MESSAGE)
+
+    asyncio.run(check_twice())
