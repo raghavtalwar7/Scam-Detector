@@ -20,7 +20,7 @@ POSTNL_MESSAGE = (
 def mock_gemini(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "GeMiNi")
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.setenv("GROQ_API_KEY", "")  # Override any local .env value.
     async_client = httpx.AsyncClient
     requests: list[httpx.Request] = []
 
