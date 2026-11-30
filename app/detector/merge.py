@@ -60,7 +60,7 @@ def merge(
     rule_score = max((weight for weight, _, _ in evidence), default=0.0)
     if len(strong_checks) >= 3:
         rule_score = max(rule_score, WEIGHTS["likely_scam"])
-    score = max(rule_score, WEIGHTS[assessment.verdict] if assessment else 0.40)
+    score = max(rule_score, WEIGHTS[assessment.verdict]) if assessment else rule_score
     verdict: Verdict = "likely_safe"
     if score >= 0.80:
         verdict = "likely_scam"

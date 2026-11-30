@@ -198,7 +198,7 @@ Three or more distinct rule types with weights of at least `0.40` raise the rule
 | Lookalike domain while the LLM is rate-limited | 0.80 | Unavailable | 0.80 · likely scam |
 | No rule signals while the model is unavailable | 0.00 | Unavailable | 0.40 · suspicious |
 
-Use these weights as the evaluation baseline. Check both threshold boundaries, provider failures, repeated signals, link-free scams, and legitimate bank, parcel, and new-number messages. Count only `likely_scam` as positive for primary precision and recall. Report `suspicious` counts and rules-only performance alongside those metrics by source and scam type where reviewed labels exist. Tune against held-out cases before treating the cutoffs as reliable.
+These weights describe the original design. The test stage records the updated fallback scoring, routing evidence, and metrics at both cutoffs. [Test stage](05-test.md)
 
 ## Tactic taxonomy
 

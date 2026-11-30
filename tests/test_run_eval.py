@@ -1,6 +1,7 @@
 import asyncio
 import csv
 import sqlite3
+from collections import Counter
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -62,6 +63,10 @@ def test_metrics_and_report_with_mocked_detector(tmp_path):
     assert "- Rules-only rows — 1" in report
     llm_report, rules_report = report.split("## Rules-only metrics")
     assert "| Overall | 5 | 1 | 50.00% | 50.00% | 50.00% |" in llm_report
+    llm_broader = llm_report.split("### Suspicious or likely scam", 1)[1]
+    assert "| Overall | 5 | 1 | 33.33% | 50.00% | 40.00% |" in llm_broader
+    assert "| Type · `bank` | 3 | 1 | 33.33% | 100.00% | 50.00% |" in llm_broader
+    assert "| Source · `synthetic` | 2 | 1 | 0.00% | 0.00% | 0.00% |" in llm_broader
     assert "| Type · `bank` | 3 | 1 | 50.00% | 100.00% | 66.67% |" in llm_report
     assert "| Type · `parcel` | 1 | 0 | 0.00% | 0.00% | 0.00% |" in report
     assert "| Source · `public` | 3 | 0 | 50.00% | 100.00% | 66.67% |" in report
@@ -70,6 +75,7 @@ def test_metrics_and_report_with_mocked_detector(tmp_path):
     assert "| scam | 1 | 0 | 1 |\n| legitimate | 1 | 1 | 1 |" in llm_report
     assert "- `rate_limited` — 1" in report
     assert "| Overall | 1 | 1 | 0.00% | 0.00% | 0.00% |" in rules_report
+    assert "| Overall | 1 | 1 | 100.00% | 100.00% | 100.00% |" in rules_report
     assert "| `job` | scam |" in llm_report
     assert "| `bank` | scam |" in rules_report
     assert "private" not in report
@@ -153,7 +159,7 @@ def test_eval_retries_transient_failures_then_falls_back(tmp_path, monkeypatch, 
         assert prediction == run_eval.Prediction("likely_safe", 0.0, "used")
     else:
         fallback.assert_not_awaited()
-        assert prediction == run_eval.Prediction("suspicious", 0.4, "timeout")
+        assert prediction == run_eval.Prediction("likely_safe", 0.0, "timeout")
 
 
 def test_eval_retries_can_recover_and_requests_are_paced(tmp_path, monkeypatch):
@@ -219,7 +225,7 @@ def test_eval_waits_when_all_providers_are_rate_limited(tmp_path, monkeypatch, f
     predictions = asyncio.run(run_eval.evaluate(examples, assessor, cache))
 
     assert predictions == [
-        run_eval.Prediction("suspicious", 0.4, "rate_limited"),
+        run_eval.Prediction("likely_safe", 0.0, "rate_limited"),
         run_eval.Prediction("likely_safe", 0.0, "used"),
     ]
     assert [call.args[0] for call in provider.await_args_list] == ["Hello", "Hi"]
@@ -253,11 +259,48 @@ def test_cli_limit_progress_and_resume(tmp_path, monkeypatch, capsys):
     assert "Mode `llm` · Rows evaluated 1" in report.read_text(encoding="utf-8")
     assert run_eval.main(args) == 0
     progress = capsys.readouterr().err
-    assert "row 1/2 | ETA estimating | cached" in progress
-    assert "row 2/2 | ETA 0s | scored" in progress
+    assert "row 1/2 | ETA 0s | scored" in progress
+    assert "row 2/2 | ETA 0s | cached" in progress
     assert "Private text" not in progress
-    assert [call.args[0] for call in provider.await_args_list] == ["Hello", "Private text"]
+    assert [call.args[0] for call in provider.await_args_list] == ["Private text", "Hello"]
     assert factory_calls == [{"retries": True, "interval": 0.1}, {"retries": True, "interval": 15.0}]
+
+
+def test_limit_samples_joint_strata_without_replacement(tmp_path):
+    path = tmp_path / "eval.csv"
+    strata = {
+        ("scam", "bank", "public:fixture"): 10,
+        ("legitimate", "bank", "public:fixture"): 7,
+        ("scam", "parcel", "public:fixture"): 4,
+        ("scam", "bank", "synthetic"): 1,
+    }
+    write_csv(path, [
+        (f"Example {group}-{index}", *key, "")
+        for group, (key, size) in enumerate(strata.items())
+        for index in range(size)
+    ])
+    all_rows = run_eval.read_examples(path)
+    sample = run_eval.read_examples(path, 10)
+
+    assert sample == run_eval.read_examples(path, 10)
+    assert len({row.request.message for row in sample}) == 10
+    assert Counter((row.label, row.scam_type, row.source) for row in sample) == dict(
+        zip(strata, [4, 3, 2, 1], strict=True),
+    )
+    largest = [row for row in sample if (row.label, row.scam_type, row.source) == next(iter(strata))]
+    assert largest != all_rows[:4]
+    assert len(run_eval.read_examples(path, 2)) == 2
+    assert run_eval.read_examples(path, 30) == all_rows
+
+
+def test_limit_still_validates_rows_after_the_prefix(tmp_path):
+    path = tmp_path / "eval.csv"
+    write_csv(path, [
+        ("Valid", "scam", "bank", "synthetic", ""),
+        ("Invalid", "unknown", "bank", "synthetic", ""),
+    ])
+    with pytest.raises(run_eval.DatasetError, match="requires a scam or legitimate label"):
+        run_eval.read_examples(path, 1)
 
 
 @pytest.mark.parametrize("row, error", [

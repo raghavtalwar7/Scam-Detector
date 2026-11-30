@@ -38,7 +38,7 @@ TACTICS: dict[TacticName, str] = {
     "trust_building": "Tries to win your trust",
     "payment_request": "Asks you to pay",
     "sensitive_information_request": "Asks for private information",
-    "channel_switch": "Asks you to move to another contact or app",
+    "channel_switch": "Asks you to use a link or contact",
     "lookalike_link": "Uses a link that looks like a real website",
     "obscured_link": "Hides where a link goes",
     "suspicious_link": "Uses an unusual link",
@@ -101,7 +101,10 @@ def format_reply(result: CheckResponse) -> str:
     names = list(dict.fromkeys(tactic.name for tactic in result.tactics))[:3]
     signs = "\n".join(f"• {TACTICS[name]}" for name in names) or "No clear warning signs found."
     steps = "\n".join(f"• {step}" for step in result.next_steps[:3])
-    return f"{VERDICTS[result.verdict]}\n\nWhat stood out\n{signs}\n\nWhat to do next\n{steps}"
+    heading = VERDICTS[result.verdict]
+    if result.analysis_source == "rules_only":
+        heading += "\nOnly basic checks ran."
+    return f"{heading}\n\nWhat stood out\n{signs}\n\nWhat to do next\n{steps}"
 
 
 async def check_message(message: Message, assessor: Assessor) -> DetectionResult | str:
