@@ -1,5 +1,7 @@
 # Second Look
 
+[Open the live app](https://second-look-1lk5.onrender.com)
+
 Second Look checks messages for signs of a scam, explains what it found, and suggests what to do next.
 
 ## Run locally
