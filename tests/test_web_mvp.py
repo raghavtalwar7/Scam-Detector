@@ -25,12 +25,21 @@ def assessment(verdict, tactics=(), scam_type="unknown"):
 
 def test_live_routes(client_and_provider):
     client, provider = client_and_provider
-    assert client.get("/health").json() == {"status": "ok"}
-    page = client.get("/").text
-    assert 'id="check-form"' in page
-    assert 'id="analysis-source"' in page
-    assert 'id="aftermath"' in page
-    assert client.get("/static/check.js").status_code == 200
+    health = client.get("/health")
+    assert health.status_code == 200
+    assert health.json() == {"status": "ok"}
+
+    page = client.get("/")
+    assert page.status_code == 200
+    assert 'id="check-form"' in page.text
+    assert 'id="analysis-source"' in page.text
+    assert 'id="aftermath"' in page.text
+    assert 'href="/static/style.css"' in page.text
+    assert 'src="/static/check.js"' in page.text
+    assert client.get("/static/style.css").status_code == 200
+    script = client.get("/static/check.js")
+    assert script.status_code == 200
+    assert 'fetch("/check",' in script.text
     provider.assert_not_awaited()
 
 
