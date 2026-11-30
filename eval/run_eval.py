@@ -1,0 +1,303 @@
+"""Evaluate the shared detector on a labelled CSV."""
+
+import argparse
+import asyncio
+import csv
+import json
+import math
+import re
+import sqlite3
+import sys
+from collections import Counter, defaultdict
+from collections.abc import Awaitable, Callable
+from contextlib import closing
+from dataclasses import dataclass, field
+from hashlib import sha256
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from time import monotonic
+from typing import get_args
+
+from dotenv import load_dotenv
+from pydantic import ValidationError
+
+ROOT = Path(__file__).resolve().parents[1]
+if __package__ in (None, ""):
+    sys.path.insert(0, str(ROOT))
+
+from app.detector.contract import CheckRequest, CheckResponse, LLMStatus, Verdict
+from app.detector.llm import Assessor, configured_assessor
+from app.detector.merge import detect
+
+DEFAULT_DATA = ROOT / "eval/data/eval.csv"
+DEFAULT_REPORT = ROOT / "eval/reports/latest.md"
+DEFAULT_CACHE = ROOT / "eval/.cache/predictions.sqlite3"
+DEFAULT_INTERVAL = 15.0
+LABELS = ("scam", "legitimate")
+VERDICTS = get_args(Verdict)
+PERSISTENT_STATUSES = {"used", "not_configured", "unsupported_provider"}
+TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+Detector = Callable[[CheckRequest, Assessor], Awaitable[CheckResponse]]
+
+
+class DatasetError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Example:
+    request: CheckRequest
+    label: str
+    scam_type: str
+    source: str
+
+
+@dataclass(frozen=True)
+class Prediction:
+    verdict: Verdict
+    score: float
+    llm_status: LLMStatus
+
+
+@dataclass
+class Counts:
+    cells: Counter[tuple[str, Verdict]] = field(default_factory=Counter)
+
+    @property
+    def metrics(self) -> tuple[int, int, float, float, float]:
+        tp = self.cells["scam", "likely_scam"]
+        fp = self.cells["legitimate", "likely_scam"]
+        positives = sum(self.cells["scam", verdict] for verdict in VERDICTS)
+        fn = positives - tp
+        suspicious = sum(self.cells[label, "suspicious"] for label in LABELS)
+        precision = tp / (tp + fp) if tp + fp else 0.0
+        recall = tp / positives if positives else 0.0
+        f1 = 2 * tp / (2 * tp + fp + fn) if 2 * tp + fp + fn else 0.0
+        return self.cells.total(), suspicious, precision, recall, f1
+
+
+@dataclass
+class Metrics:
+    overall: Counts = field(default_factory=Counts)
+    by_type: dict[str, Counts] = field(default_factory=lambda: defaultdict(Counts))
+    by_source: dict[str, Counts] = field(default_factory=lambda: defaultdict(Counts))
+
+    def add(self, example: Example, prediction: Prediction) -> None:
+        cell = example.label, prediction.verdict
+        self.overall.cells[cell] += 1
+        self.by_type[example.scam_type].cells[cell] += 1
+        self.by_source[example.source].cells[cell] += 1
+        if example.source.startswith("public:"):
+            self.by_source["public"].cells[cell] += 1
+
+
+def read_examples(path: Path) -> list[Example]:
+    examples = []
+    with path.open(newline="", encoding="utf-8-sig") as file:
+        reader = csv.DictReader(file, strict=True)
+        required = {"message", "label", "scam_type", "source"}
+        columns = reader.fieldnames or []
+        if not required.issubset(columns) or len(set(columns)) != len(columns):
+            raise DatasetError("CSV requires unique message, label, scam_type, and source columns.")
+        for row in reader:
+            line = reader.line_num
+            if None in row or None in row.values():
+                raise DatasetError(f"CSV line {line} has the wrong number of fields.")
+            label = row["label"].strip()
+            scam_type = row["scam_type"].strip()
+            source = row["source"].strip()
+            if label not in LABELS:
+                raise DatasetError(f"CSV line {line} requires a scam or legitimate label.")
+            if not TAG.fullmatch(scam_type):
+                raise DatasetError(f"CSV line {line} requires a scam type slug.")
+            prefix, _, name = source.partition(":")
+            if source != "synthetic" and not (prefix == "public" and TAG.fullmatch(name)):
+                raise DatasetError(f"CSV line {line} requires source public:<dataset> or synthetic.")
+            try:
+                request = CheckRequest(message=row["message"], sender=row.get("sender") or None)
+            except ValidationError:
+                raise DatasetError(f"CSV line {line} has an invalid message or sender.") from None
+            examples.append(Example(request, label, scam_type, source))
+    if not examples:
+        raise DatasetError("CSV contains no evaluation rows.")
+    return examples
+
+
+def cache_scope(assessor: Assessor) -> str:
+    # Detector edits and provider/model/prompt changes invalidate old predictions.
+    digest = sha256()
+    for path in sorted((ROOT / "app/detector").glob("*.py")):
+        digest.update(sha256(path.read_bytes()).digest())
+    mode = assessor.namespace if assessor.provider is not None else assessor.disabled_status
+    return f"{digest.hexdigest()}:{mode}"
+
+
+async def evaluate(
+    examples: list[Example],
+    assessor: Assessor,
+    cache_path: Path,
+    *,
+    interval: float = DEFAULT_INTERVAL,
+    detector: Detector = detect,
+) -> list[Prediction]:
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    scope = cache_scope(assessor)
+    predictions = []
+    next_call = 0.0
+    with closing(sqlite3.connect(cache_path)) as cache:
+        cache.execute(
+            "CREATE TABLE IF NOT EXISTS predictions ("
+            "key TEXT PRIMARY KEY, verdict TEXT NOT NULL, score REAL NOT NULL, status TEXT NOT NULL)"
+        )
+        for example in examples:
+            # JSON preserves field boundaries and includes sender, which affects the rules.
+            key = sha256(json.dumps([scope, example.request.model_dump()]).encode()).hexdigest()
+            cached = cache.execute(
+                "SELECT verdict, score, status FROM predictions WHERE key = ?", (key,),
+            ).fetchone()
+            if cached is not None:
+                predictions.append(Prediction(*cached))
+                continue
+
+            if assessor.provider is not None:
+                delay = next_call - monotonic()
+                if delay > 0:
+                    await asyncio.sleep(delay)
+                next_call = monotonic() + interval
+            result = await detector(example.request, assessor)
+            prediction = Prediction(result.verdict, result.score, result.llm_status)
+            predictions.append(prediction)
+            # Transient failures are scored this run and retried on the next run.
+            if prediction.llm_status in PERSISTENT_STATUSES:
+                with cache:
+                    cache.execute(
+                        "INSERT OR IGNORE INTO predictions VALUES (?, ?, ?, ?)",
+                        (key, prediction.verdict, prediction.score, prediction.llm_status),
+                    )
+    return predictions
+
+
+def metric_table(metrics: Metrics) -> list[str]:
+    rows = [
+        "| Group | Samples | Suspicious | Precision | Recall | F1 |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+
+    def add_row(group: str, counts: Counts) -> None:
+        samples, suspicious, precision, recall, f1 = counts.metrics
+        rows.append(f"| {group} | {samples} | {suspicious} | {precision:.2%} | {recall:.2%} | {f1:.2%} |")
+
+    add_row("Overall", metrics.overall)
+    for scam_type, counts in sorted(metrics.by_type.items()):
+        add_row(f"Type · `{scam_type}`", counts)
+    for source in ("public", "synthetic"):
+        add_row(f"Source · `{source}`", metrics.by_source.get(source, Counts()))
+    for source, counts in sorted(metrics.by_source.items()):
+        if source.startswith("public:"):
+            add_row(f"Source · `{source}`", counts)
+    return rows
+
+
+def render_report(examples: list[Example], predictions: list[Prediction]) -> str:
+    metrics = Metrics()
+    rules_only = Metrics()
+    statuses = Counter()
+    false_positives = []
+    false_negatives = []
+    for example, prediction in zip(examples, predictions, strict=True):
+        metrics.add(example, prediction)
+        statuses[prediction.llm_status] += 1
+        if prediction.llm_status != "used":
+            rules_only.add(example, prediction)
+        predicted_scam = prediction.verdict == "likely_scam"
+        if predicted_scam and example.label == "legitimate":
+            false_positives.append((example, prediction.score))
+        if not predicted_scam and example.label == "scam":
+            false_negatives.append((example, prediction.score))
+
+    lines = [
+        "# Detector evaluation", "",
+        "Only `likely_scam` counts as positive. Both `suspicious` and `likely_safe` count as negative.",
+        "Metrics with a zero denominator are reported as 0%. Scam types are the dataset's labels.",
+        "Synthetic results describe performance on generated examples.", "",
+        "## Precision, recall and F1", "", *metric_table(metrics), "",
+        "## Confusion table", "",
+        "| Expected label | likely_scam | suspicious | likely_safe |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    for label in LABELS:
+        cells = " | ".join(str(metrics.overall.cells[label, verdict]) for verdict in VERDICTS)
+        lines.append(f"| {label} | {cells} |")
+
+    lines += ["", "## Detector coverage", ""]
+    lines.extend(f"- `{status}` — {count}" for status, count in sorted(statuses.items()))
+    lines += ["", "### Rules-only metrics", "", "Subset of rows evaluated without an LLM assessment.", ""]
+    lines.extend(metric_table(rules_only) if rules_only.overall.cells else ["No rules-only rows."])
+
+    lines += [
+        "", "## Classification errors", "",
+        "False positives are ranked from highest score. False negatives are ranked from lowest score.",
+        "Ties follow CSV order.", "",
+    ]
+    for heading, errors, reverse in (
+        ("Worst false positives", false_positives, True),
+        ("Worst false negatives", false_negatives, False),
+    ):
+        lines += [f"### {heading}", ""]
+        if errors:
+            lines += ["| Scam type | Expected label |", "| --- | --- |"]
+            for example, _ in sorted(errors, key=lambda entry: entry[1], reverse=reverse)[:10]:
+                lines.append(f"| `{example.scam_type}` | {example.label} |")
+        else:
+            lines.append("None.")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def write_report(path: Path, report: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(
+        mode="w", dir=path.parent, encoding="utf-8", delete_on_close=False,
+    ) as file:
+        file.write(report)
+        file.close()
+        Path(file.name).replace(path)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog=(
+            "CSV columns are message, label (scam or legitimate), scam_type (a slug), "
+            "source (public:<dataset> or synthetic), and optional sender."
+        ),
+    )
+    parser.add_argument("--data", type=Path, default=DEFAULT_DATA, help="Labelled CSV")
+    parser.add_argument("--out", type=Path, default=DEFAULT_REPORT, help="Markdown report")
+    parser.add_argument("--cache", type=Path, default=DEFAULT_CACHE, help="SQLite prediction cache")
+    parser.add_argument(
+        "--interval", type=float, default=DEFAULT_INTERVAL,
+        help="Minimum seconds between provider requests (default: 15)",
+    )
+    args = parser.parse_args(argv)
+    if not math.isfinite(args.interval) or args.interval <= 0:
+        parser.error("--interval must be a positive finite number.")
+    if len({path.resolve() for path in (args.data, args.out, args.cache)}) != 3:
+        parser.error("--data, --out and --cache must be distinct paths.")
+    try:
+        examples = read_examples(args.data)
+    except FileNotFoundError:
+        parser.exit(1, f"Evaluation CSV missing at {args.data}.\n")
+    except (DatasetError, csv.Error, UnicodeError, OSError) as error:
+        detail = str(error) if isinstance(error, DatasetError) else "Could not read a valid UTF-8 CSV."
+        parser.exit(1, f"{detail}\n")
+
+    load_dotenv(ROOT / ".env")
+    assessor = configured_assessor()
+    predictions = asyncio.run(evaluate(examples, assessor, args.cache, interval=args.interval))
+    write_report(args.out, render_report(examples, predictions))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
