@@ -48,5 +48,5 @@ async def health() -> dict[str, str]:
 @app.post("/check", response_model=CheckResponse)
 async def check(payload: CheckRequest, request: Request, response: Response) -> CheckResponse:
     response.headers["Cache-Control"] = "no-store"
-    assessment = await request.app.state.assessor.assess(payload.message)
-    return merge(payload.message, assessment, payload.sender)
+    assessment, llm_status = await request.app.state.assessor.assess(payload.message)
+    return merge(payload.message, assessment, payload.sender, llm_status=llm_status)

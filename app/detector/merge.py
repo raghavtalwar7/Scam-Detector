@@ -1,6 +1,12 @@
-from app.detector.contract import CheckResponse, Tactic, Verdict
+from app.detector.contract import CheckResponse, LLMStatus, Tactic, Verdict
 from app.detector.llm import Assessment
-from app.detector.rules import sender_finding, url_findings
+from app.detector.rules import (
+    PARCEL,
+    STRONG_SIGNAL_WEIGHT,
+    sender_finding,
+    text_findings,
+    url_findings,
+)
 
 WEIGHTS = {"likely_scam": 0.80, "suspicious": 0.50, "likely_safe": 0.00}
 EXPLANATIONS = {
@@ -22,15 +28,20 @@ AFTERMATH_FIRST = {
 }
 
 
-def merge(message: str, assessment: Assessment | None, sender: str | None = None) -> CheckResponse:
-    findings = url_findings(message)
+def merge(
+    message: str, assessment: Assessment | None, sender: str | None = None, *, llm_status: LLMStatus,
+) -> CheckResponse:
+    findings = text_findings(message) + url_findings(message)
     evidence = {
         (weight, finding.check, finding.detail): finding for finding, weight, _ in findings
     }
     if sender_signal := sender_finding(sender):
         finding, weight = sender_signal
         evidence[weight, finding.check, finding.detail] = finding
+    strong_checks = {check for weight, check, _ in evidence if weight >= STRONG_SIGNAL_WEIGHT}
     rule_score = max((weight for weight, _, _ in evidence), default=0.0)
+    if len(strong_checks) >= 3:
+        rule_score = max(rule_score, WEIGHTS["likely_scam"])
     score = max(rule_score, WEIGHTS[assessment.verdict] if assessment else 0.40)
     verdict: Verdict = "likely_safe"
     if score >= 0.80:
@@ -38,10 +49,17 @@ def merge(message: str, assessment: Assessment | None, sender: str | None = None
     elif score >= 0.40:
         verdict = "suspicious"
 
-    tactics = {(tactic.name, tactic.quote): tactic for _, _, tactic in findings}
+    tactics = {}
+    for _, _, tactic in findings:
+        tactics.setdefault((tactic.name, tactic.quote), tactic)
     if assessment:
         for span in assessment.spans:
             quote = message[span.start:span.end]
+            if any(
+                tactic.name == span.name and (quote in tactic.quote or tactic.quote in quote)
+                for _, _, tactic in findings
+            ):
+                continue
             tactics[span.name, quote] = Tactic(
                 name=span.name, quote=quote, why=EXPLANATIONS[span.name],
             )
@@ -52,9 +70,13 @@ def merge(message: str, assessment: Assessment | None, sender: str | None = None
     else:
         next_steps.insert(0, "Pause before replying, opening links, paying, or sharing details.")
     scam_type = assessment.scam_type if assessment else "unknown"
+    if scam_type == "unknown" and PARCEL.search(message):
+        scam_type = "parcel"
     return CheckResponse(
         verdict=verdict,
         score=score,
+        analysis_source="llm" if assessment else "rules_only",
+        llm_status=llm_status,
         tactics=sorted(tactics.values(), key=lambda tactic: (message.index(tactic.quote), tactic.name)),
         evidence=[evidence[key] for key in sorted(evidence, key=lambda key: (-key[0], key[1], key[2]))],
         next_steps=next_steps,

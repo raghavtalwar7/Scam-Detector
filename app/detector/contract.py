@@ -3,11 +3,15 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 Verdict = Literal["likely_scam", "suspicious", "likely_safe"]
+LLMStatus = Literal[
+    "used", "not_configured", "unsupported_provider", "rate_limited",
+    "timeout", "provider_error", "invalid_response",
+]
 TextTactic = Literal[
     "impersonation", "urgency", "reward", "trust_building", "payment_request",
     "sensitive_information_request", "channel_switch",
 ]
-TacticName = TextTactic | Literal["lookalike_link", "obscured_link"]
+TacticName = TextTactic | Literal["lookalike_link", "obscured_link", "suspicious_link"]
 ScamType = Literal["parcel", "bank", "family", "job", "crypto", "unknown"]
 
 
@@ -34,6 +38,7 @@ class Evidence(BaseModel):
     check: Literal[
         "flagged_url", "lookalike_domain", "sender_mismatch",
         "obscured_url", "phone_pattern", "sender_pattern",
+        "payment_request", "urgency", "brand_impersonation", "suspicious_tld",
     ]
     detail: str
 
@@ -41,6 +46,8 @@ class Evidence(BaseModel):
 class CheckResponse(BaseModel):
     verdict: Verdict
     score: float = Field(ge=0, le=1)
+    analysis_source: Literal["llm", "rules_only"]
+    llm_status: LLMStatus
     tactics: list[Tactic]
     evidence: list[Evidence]
     next_steps: list[str] = Field(min_length=1)

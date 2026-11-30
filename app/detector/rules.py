@@ -5,14 +5,56 @@ from app.detector.contract import Evidence, Tactic
 
 URL = re.compile(r"https?://[^\s<>\x22\x27]+", re.IGNORECASE)
 LOOKALIKES = {"paypa1.com": "paypal.com", "northw1nd.example": "northwind.example"}
+BRAND_DOMAINS = {
+    "PostNL": ("postnl.nl", "postnl.be", "postnl.com"),
+    "PayPal": ("paypal.com", "paypal.me", "paypalobjects.com"),
+}
+SUSPICIOUS_TLDS = {"top", "xyz", "click", "icu"}
 SENDER_LOOKALIKES = {"paypa1": "PayPal"}
 SHORTENERS = {"bit.ly", "tinyurl.com", "t.co"}
+PAYMENT = re.compile(
+    r"(?:^\s*|[.!?;:\n]\s*|\b(?:please|must|need to|required to)\s+)"
+    r"(pay\s+(?:(?:the|an?|your)\s+)?"
+    r"(?:[€£$]\s*\d+(?:[.,]\d{1,2})?(?:\s+(?:[a-z-]+\s+){0,3}fee\b)?"
+    r"|(?:[a-z-]+\s+){0,3}(?:fee|charge|deposit|invoice|balance)\b))"
+    r"|(?<!\bno )\b((?:payment|fee|deposit)\s+is\s+(?:due|required))\b",
+    re.IGNORECASE,
+)
+URGENCY = re.compile(
+    r"\b(?:within\s+\d+\s*(?:minutes?|mins?|hours?|hrs?|days?)"
+    r"|immediately|right now|act now|last chance|final notice)\b",
+    re.IGNORECASE,
+)
+PARCEL = re.compile(r"\b(?:parcel|redelivery)\b", re.IGNORECASE)
+STRONG_SIGNAL_WEIGHT = 0.40
+
+Finding = tuple[Evidence, float, Tactic]
 
 # Bypass urllib's LRU so submitted URLs do not survive the request.
 split_url = getattr(urlsplit, "__wrapped__", urlsplit)
 
 
-def url_findings(message: str) -> list[tuple[Evidence, float, Tactic]]:
+def text_findings(message: str) -> list[Finding]:
+    findings = []
+    for text in URL.split(message):
+        if payment := PAYMENT.search(text):
+            why = "This wording asks you to send money."
+            findings.append((
+                Evidence(check="payment_request", detail=why),
+                STRONG_SIGNAL_WEIGHT,
+                Tactic(name="payment_request", quote=payment[1] or payment[2], why=why),
+            ))
+        if urgency := URGENCY.search(text):
+            why = "This wording pressures you to act quickly."
+            findings.append((
+                Evidence(check="urgency", detail=why),
+                STRONG_SIGNAL_WEIGHT,
+                Tactic(name="urgency", quote=urgency[0], why=why),
+            ))
+    return findings
+
+
+def url_findings(message: str) -> list[Finding]:
     findings = []
     for match in URL.finditer(message):
         url = match.group().rstrip(".,;!?)]}")
@@ -25,8 +67,6 @@ def url_findings(message: str) -> list[tuple[Evidence, float, Tactic]]:
             (domain for domain in LOOKALIKES if host == domain or host.endswith(f".{domain}")),
             None,
         )
-        if lookalike is None and host not in SHORTENERS:
-            continue
         original_host = parsed.netloc.rsplit("@", 1)[-1].split(":", 1)[0].rstrip(".")
         if lookalike is not None:
             official = LOOKALIKES[lookalike]
@@ -40,6 +80,24 @@ def url_findings(message: str) -> list[tuple[Evidence, float, Tactic]]:
                 Evidence(check="obscured_url", detail=f"{host} is a link shortener."),
                 0.25,
                 Tactic(name="obscured_link", quote=original_host, why="This short link hides where it goes."),
+            ))
+        for brand, official_domains in BRAND_DOMAINS.items():
+            if brand.lower() in host and not any(
+                host == domain or host.endswith(f".{domain}") for domain in official_domains
+            ):
+                why = f"This address uses the {brand} name outside its official domains."
+                findings.append((
+                    Evidence(check="brand_impersonation", detail=why),
+                    STRONG_SIGNAL_WEIGHT,
+                    Tactic(name="impersonation", quote=original_host, why=why),
+                ))
+        _, dot, tld = host.rpartition(".")
+        if dot and tld in SUSPICIOUS_TLDS:
+            why = f"This address uses .{tld}, a low-cost ending that can be used for throwaway sites."
+            findings.append((
+                Evidence(check="suspicious_tld", detail=why),
+                STRONG_SIGNAL_WEIGHT,
+                Tactic(name="suspicious_link", quote=original_host, why=why),
             ))
     return findings
 
