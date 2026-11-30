@@ -96,7 +96,7 @@ form.addEventListener("submit", async (event) => {
     heading.textContent = verdicts[data.verdict];
     const reason = rulesOnlyReasons[data.llm_status] ?? "";
     byId("analysis-source").textContent = data.analysis_source === "llm"
-      ? "Checked with rules and Gemini AI."
+      ? "Checked with rules and AI."
       : `Checked with rules only. ${reason}`.trim();
     highlight(message, data.tactics);
     const clues = data.tactics.map(({ name, quote, why }) => labels[name] + " — “" + quote + "” " + why);

@@ -209,6 +209,9 @@ class Assessor:
     async def _assess_uncached(self, key: bytes, message: str) -> AssessmentResult:
         status: LLMStatus = "rate_limited"
         try:
+            if self.interval:
+                while (delay := min(provider.cooldown_until for provider in self.providers) - monotonic()) > 0:
+                    await asyncio.sleep(delay)
             for provider in self.providers:
                 if monotonic() < provider.cooldown_until:
                     continue

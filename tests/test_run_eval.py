@@ -195,17 +195,39 @@ def test_modes_score_differently_and_do_not_share_cached_predictions(tmp_path):
     assert provider.await_count == 2
 
 
-def test_real_detector_falls_back_on_mocked_provider_rate_limit(tmp_path):
-    provider = AsyncMock(side_effect=RateLimited)
+@pytest.mark.parametrize("fallback_configured", [False, True])
+def test_eval_waits_when_all_providers_are_rate_limited(tmp_path, monkeypatch, fallback_configured):
+    clock = 50.0
+    waits = []
+
+    async def sleep(delay):
+        nonlocal clock
+        waits.append(delay)
+        clock += delay
+
+    monkeypatch.setattr("app.detector.llm.monotonic", lambda: clock)
+    monkeypatch.setattr(run_eval.asyncio, "sleep", sleep)
+    safe = RawAssessment(verdict="likely_safe", scam_type="unknown", tactics=[])
+    provider = AsyncMock(side_effect=[RateLimited, safe])
+    fallback = AsyncMock(side_effect=RateLimited) if fallback_configured else None
+    assessor = Assessor(provider, fallback=fallback, retries=True, interval=15)
     examples = [
         run_eval.Example(CheckRequest(message=text), "legitimate", "bank", "synthetic")
         for text in ("Hello", "Hi")
     ]
-    predictions = asyncio.run(run_eval.evaluate(
-        examples, Assessor(provider, retries=True, interval=0.001), tmp_path / "cache.sqlite3",
-    ))
-    provider.assert_awaited_once_with("Hello")
-    assert predictions == [run_eval.Prediction("suspicious", 0.4, "rate_limited")] * 2
+    cache = tmp_path / "cache.sqlite3"
+    predictions = asyncio.run(run_eval.evaluate(examples, assessor, cache))
+
+    assert predictions == [
+        run_eval.Prediction("suspicious", 0.4, "rate_limited"),
+        run_eval.Prediction("likely_safe", 0.0, "used"),
+    ]
+    assert [call.args[0] for call in provider.await_args_list] == ["Hello", "Hi"]
+    assert waits == [30.0]
+    if fallback is not None:
+        fallback.assert_awaited_once_with("Hello")
+    assert asyncio.run(run_eval.evaluate(examples, assessor, cache)) == predictions
+    assert provider.await_count == 2
 
 
 def test_cli_limit_progress_and_resume(tmp_path, monkeypatch, capsys):
