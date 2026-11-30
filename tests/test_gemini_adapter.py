@@ -20,13 +20,14 @@ POSTNL_MESSAGE = (
 def mock_gemini(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "GeMiNi")
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("GROQ_API_KEY", "")  # Override any local .env value.
     async_client = httpx.AsyncClient
     requests: list[httpx.Request] = []
 
-    def install(response: httpx.Response) -> list[httpx.Request]:
+    def install(*replies: httpx.Response) -> list[httpx.Request]:
         def respond(request: httpx.Request) -> httpx.Response:
             requests.append(request)
-            return response
+            return replies[len(requests) - 1]
 
         transport = httpx.MockTransport(respond)
 
@@ -72,14 +73,16 @@ def test_gemini_http_request_and_response(mock_gemini):
     assert request.method == "POST"
     assert str(request.url) == (
         "https://generativelanguage.googleapis.com/v1beta/models/"
-        "gemini-3.1-flash-lite:generateContent"
+        "gemini-3.5-flash-lite:generateContent"
     )
     assert request.headers["x-goog-api-key"] == "test-key"
     body = json.loads(request.content)
-    assert body["contents"] == [{"parts": [{"text": message}]}]
+    assert body["contents"] == [{"role": "user", "parts": [{"text": message}]}]
     assert "untrusted message data" in body["systemInstruction"]["parts"][0]["text"]
     config = body["generationConfig"]
-    assert config["temperature"] == 0
+    assert config["thinkingConfig"] == {"thinkingLevel": "MINIMAL"}
+    assert request.extensions["timeout"]["read"] == 20
+    assert request.extensions["timeout"]["connect"] == 5
     assert config["responseMimeType"] == "application/json"
     schema = config["responseJsonSchema"]
     assert set(schema["required"]) == set(assessment)
@@ -160,7 +163,57 @@ def test_postnl_redelivery_verdict_is_repeatable(mock_gemini, monkeypatch, tmp_p
     else:
         request, = requests
         assert request.headers["x-goog-api-key"] == "from-dotenv"
-        assert json.loads(request.content)["generationConfig"]["temperature"] == 0
+        assert json.loads(request.content)["generationConfig"]["responseMimeType"] == "application/json"
+
+
+def groq_reply() -> httpx.Response:
+    return httpx.Response(200, json={"choices": [{
+        "finish_reason": "stop",
+        "message": {"content": '{"verdict":"likely_safe","scam_type":"unknown","tactics":[]}'},
+    }]})
+
+
+@pytest.mark.parametrize("gemini_failure", [httpx.Response(503), httpx.Response(429), gemini_reply("{}")])
+def test_groq_fallback_uses_a_valid_assessment(mock_gemini, monkeypatch, gemini_failure):
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
+    requests = mock_gemini(gemini_failure, groq_reply())
+    message = "Meet me at noon."
+    with TestClient(app) as client:
+        response = client.post("/check", json={"message": message})
+        assert response.json() == client.post("/check", json={"message": message}).json()
+
+    assert (response.json()["llm_status"], response.json()["verdict"]) == ("used", "likely_safe")
+    gemini, groq = requests
+    assert gemini.url.host == "generativelanguage.googleapis.com"
+    assert str(groq.url) == "https://api.groq.com/openai/v1/chat/completions"
+    assert groq.headers["Authorization"] == "Bearer test-groq-key"
+    body = json.loads(groq.content)
+    assert body["model"] == "openai/gpt-oss-20b"
+    assert body["messages"][0]["role"] == "system"
+    assert body["messages"][1] == {"role": "user", "content": message}
+    schema = body["response_format"]["json_schema"]
+    assert schema["strict"] is True
+    assert schema["schema"]["additionalProperties"] is False
+    assert schema["schema"]["properties"]["tactics"]["items"]["additionalProperties"] is False
+
+
+def test_groq_selected_as_primary(mock_gemini, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
+    requests = mock_gemini(groq_reply())
+    with TestClient(app) as client:
+        assert client.post("/check", json={"message": "Hello"}).json()["llm_status"] == "used"
+    assert [request.url.host for request in requests] == ["api.groq.com"]
+
+
+def test_gemini_cooldown_leaves_groq_available(mock_gemini, monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
+    requests = mock_gemini(httpx.Response(429), groq_reply(), httpx.Response(503))
+    with TestClient(app) as client:
+        assert client.post("/check", json={"message": "Hello"}).json()["llm_status"] == "used"
+        result = client.post("/check", json={"message": "Different message"}).json()
+    assert (result["analysis_source"], result["llm_status"]) == ("rules_only", "provider_error")
+    assert [request.url.host for request in requests] == ["generativelanguage.googleapis.com", "api.groq.com", "api.groq.com"]
 
 
 def test_concurrent_checks_share_one_assessment():

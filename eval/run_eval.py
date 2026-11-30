@@ -13,10 +13,11 @@ from collections.abc import Awaitable, Callable
 from contextlib import closing
 from dataclasses import dataclass, field
 from hashlib import sha256
+from itertools import islice
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import monotonic
-from typing import get_args
+from typing import Literal, get_args
 
 from dotenv import load_dotenv
 from pydantic import ValidationError
@@ -27,7 +28,7 @@ if __package__ in (None, ""):
 
 from app.detector.contract import CheckRequest, CheckResponse, LLMStatus, Verdict
 from app.detector.llm import Assessor, configured_assessor
-from app.detector.merge import detect
+from app.detector.merge import WEIGHTS, detect, merge
 
 DEFAULT_DATA = ROOT / "eval/data/eval.csv"
 DEFAULT_REPORT = ROOT / "eval/reports/latest.md"
@@ -35,9 +36,9 @@ DEFAULT_CACHE = ROOT / "eval/.cache/predictions.sqlite3"
 DEFAULT_INTERVAL = 15.0
 LABELS = ("scam", "legitimate")
 VERDICTS = get_args(Verdict)
-PERSISTENT_STATUSES = {"used", "not_configured", "unsupported_provider"}
 TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 Detector = Callable[[CheckRequest, Assessor], Awaitable[CheckResponse]]
+Mode = Literal["rules", "llm", "hybrid"]
 
 
 class DatasetError(ValueError):
@@ -91,7 +92,7 @@ class Metrics:
             self.by_source["public"].cells[cell] += 1
 
 
-def read_examples(path: Path) -> list[Example]:
+def read_examples(path: Path, limit: int | None = None) -> list[Example]:
     examples = []
     with path.open(newline="", encoding="utf-8-sig") as file:
         reader = csv.DictReader(file, strict=True)
@@ -101,7 +102,7 @@ def read_examples(path: Path) -> list[Example]:
         required = {message_column, "label", type_column, "source"}
         if not required.issubset(columns) or len(set(columns)) != len(columns):
             raise DatasetError("CSV requires unique text (or message), label, type (or scam_type), and source columns.")
-        for row in reader:
+        for row in islice(reader, limit):
             line = reader.line_num
             if None in row or None in row.values():
                 raise DatasetError(f"CSV line {line} has the wrong number of fields.")
@@ -125,13 +126,21 @@ def read_examples(path: Path) -> list[Example]:
     return examples
 
 
-def cache_scope(assessor: Assessor) -> str:
-    # Detector edits and provider/model/prompt changes invalidate old predictions.
+def cache_scope(assessor: Assessor, mode: Mode) -> str:
+    # Scoring changes and provider/model/prompt changes invalidate old predictions.
     digest = sha256()
-    for path in sorted((ROOT / "app/detector").glob("*.py")):
+    for path in [Path(__file__), *sorted((ROOT / "app/detector").glob("*.py"))]:
         digest.update(sha256(path.read_bytes()).digest())
-    mode = assessor.namespace if assessor.provider is not None else assessor.disabled_status
-    return f"{digest.hexdigest()}:{mode}"
+    provider = assessor.namespace if assessor.providers else assessor.disabled_status
+    return f"{digest.hexdigest()}:{mode}:{provider}"
+
+
+async def predict_llm(request: CheckRequest, assessor: Assessor) -> Prediction:
+    assessment, status = await assessor.assess(request.message)
+    if assessment is not None:
+        return Prediction(assessment.verdict, WEIGHTS[assessment.verdict], status)
+    result = merge(request.message, None, request.sender, llm_status=status)
+    return Prediction(result.verdict, result.score, result.llm_status)
 
 
 async def evaluate(
@@ -139,43 +148,59 @@ async def evaluate(
     assessor: Assessor,
     cache_path: Path,
     *,
-    interval: float = DEFAULT_INTERVAL,
+    mode: Mode = "hybrid",
+    progress: bool = False,
     detector: Detector = detect,
 ) -> list[Prediction]:
     cache_path.parent.mkdir(parents=True, exist_ok=True)
-    scope = cache_scope(assessor)
+    if mode == "rules":
+        assessor = Assessor(None)
+    scope = cache_scope(assessor, mode)
+    # Include the sender and the field boundaries in the digest.
+    keys = [sha256(json.dumps([scope, example.request.model_dump()]).encode()).hexdigest() for example in examples]
     predictions = []
-    next_call = 0.0
     with closing(sqlite3.connect(cache_path)) as cache:
         cache.execute(
             "CREATE TABLE IF NOT EXISTS predictions ("
             "key TEXT PRIMARY KEY, verdict TEXT NOT NULL, score REAL NOT NULL, status TEXT NOT NULL)"
         )
-        for example in examples:
-            # JSON preserves field boundaries and includes sender, which affects the rules.
-            key = sha256(json.dumps([scope, example.request.model_dump()]).encode()).hexdigest()
-            cached = cache.execute(
-                "SELECT verdict, score, status FROM predictions WHERE key = ?", (key,),
-            ).fetchone()
-            if cached is not None:
-                predictions.append(Prediction(*cached))
-                continue
-
-            if assessor.provider is not None:
-                delay = next_call - monotonic()
-                if delay > 0:
-                    await asyncio.sleep(delay)
-                next_call = monotonic() + interval
-            result = await detector(example.request, assessor)
-            prediction = Prediction(result.verdict, result.score, result.llm_status)
-            predictions.append(prediction)
-            # Transient failures are scored this run and retried on the next run.
-            if prediction.llm_status in PERSISTENT_STATUSES:
+        lookup = "SELECT verdict, score, status FROM predictions WHERE key = ?"
+        saved = {key: cache.execute(lookup, (key,)).fetchone() for key in dict.fromkeys(keys)}
+        remaining = sum(row is None for row in saved.values())
+        scored = 0
+        started = monotonic()
+        if progress:
+            eta = "estimating" if remaining else "0s"
+            print(f"row 0/{len(keys)} | ETA {eta}", file=sys.stderr, flush=True)
+        for index, (key, example) in enumerate(zip(keys, examples, strict=True), 1):
+            row = saved[key]
+            from_cache = row is not None
+            if row is None:
+                if mode == "llm":
+                    prediction = await predict_llm(example.request, assessor)
+                else:
+                    result = await detector(example.request, assessor)
+                    prediction = Prediction(result.verdict, result.score, result.llm_status)
                 with cache:
-                    cache.execute(
-                        "INSERT OR IGNORE INTO predictions VALUES (?, ?, ?, ?)",
+                    inserted = cache.execute(
+                        "INSERT INTO predictions VALUES (?, ?, ?, ?) ON CONFLICT(key) DO NOTHING",
                         (key, prediction.verdict, prediction.score, prediction.llm_status),
                     )
+                    row = (prediction.verdict, prediction.score, prediction.llm_status)
+                    if not inserted.rowcount:
+                        row = cache.execute(lookup, (key,)).fetchone()
+                saved[key] = row
+                remaining -= 1
+                scored += 1
+            predictions.append(Prediction(*row))
+            if progress:
+                eta = "estimating"
+                if not remaining:
+                    eta = "0s"
+                elif scored:
+                    eta = f"{math.ceil((monotonic() - started) / scored * remaining)}s"
+                status = "cached" if from_cache else "scored"
+                print(f"row {index}/{len(keys)} | ETA {eta} | {status}", file=sys.stderr, flush=True)
     return predictions
 
 
@@ -200,17 +225,14 @@ def metric_table(metrics: Metrics) -> list[str]:
     return rows
 
 
-def render_report(examples: list[Example], predictions: list[Prediction]) -> str:
+def report_group(rows: list[tuple[Example, Prediction]]) -> list[str]:
+    if not rows:
+        return ["No rows.", ""]
     metrics = Metrics()
-    rules_only = Metrics()
-    statuses = Counter()
     false_positives = []
     false_negatives = []
-    for example, prediction in zip(examples, predictions, strict=True):
+    for example, prediction in rows:
         metrics.add(example, prediction)
-        statuses[prediction.llm_status] += 1
-        if prediction.llm_status != "used":
-            rules_only.add(example, prediction)
         predicted_scam = prediction.verdict == "likely_scam"
         if predicted_scam and example.label == "legitimate":
             false_positives.append((example, prediction.score))
@@ -218,12 +240,8 @@ def render_report(examples: list[Example], predictions: list[Prediction]) -> str
             false_negatives.append((example, prediction.score))
 
     lines = [
-        "# Detector evaluation", "",
-        "Only `likely_scam` counts as positive. Both `suspicious` and `likely_safe` count as negative.",
-        "Metrics with a zero denominator are reported as 0%. Scam types are the dataset's labels.",
-        "Synthetic results describe performance on generated examples.", "",
-        "## Precision, recall and F1", "", *metric_table(metrics), "",
-        "## Confusion table", "",
+        *metric_table(metrics), "",
+        "### Confusion table", "",
         "| Expected label | likely_scam | suspicious | likely_safe |",
         "| --- | ---: | ---: | ---: |",
     ]
@@ -231,16 +249,7 @@ def render_report(examples: list[Example], predictions: list[Prediction]) -> str
         cells = " | ".join(str(metrics.overall.cells[label, verdict]) for verdict in VERDICTS)
         lines.append(f"| {label} | {cells} |")
 
-    lines += ["", "## Detector coverage", ""]
-    lines.extend(f"- `{status}` — {count}" for status, count in sorted(statuses.items()))
-    lines += ["", "### Rules-only metrics", "", "Subset of rows evaluated without an LLM assessment.", ""]
-    lines.extend(metric_table(rules_only) if rules_only.overall.cells else ["No rules-only rows."])
-
-    lines += [
-        "", "## Classification errors", "",
-        "False positives are ranked from highest score. False negatives are ranked from lowest score.",
-        "Ties follow CSV order.", "",
-    ]
+    lines.append("")
     for heading, errors, reverse in (
         ("Worst false positives", false_positives, True),
         ("Worst false negatives", false_negatives, False),
@@ -253,6 +262,28 @@ def render_report(examples: list[Example], predictions: list[Prediction]) -> str
         else:
             lines.append("None.")
         lines.append("")
+    return lines
+
+
+def render_report(examples: list[Example], predictions: list[Prediction], mode: Mode = "hybrid") -> str:
+    groups = {"LLM": [], "Rules-only": []}
+    statuses = Counter(prediction.llm_status for prediction in predictions)
+    for example, prediction in zip(examples, predictions, strict=True):
+        group = "LLM" if prediction.llm_status == "used" else "Rules-only"
+        groups[group].append((example, prediction))
+
+    lines = [
+        "# Detector evaluation", "", f"Mode `{mode}` · Rows evaluated {len(predictions)}", "",
+        "Only `likely_scam` counts as positive. Both `suspicious` and `likely_safe` count as negative.",
+        "Metrics with a zero denominator are reported as 0%. Scam types are the dataset's labels.",
+        "Synthetic results describe performance on generated examples.",
+        "False positives are ranked from highest score. False negatives are ranked from lowest score.",
+        "Ties follow CSV order.", "", "## Detector coverage", "",
+    ]
+    lines.extend(f"- {group} rows — {len(rows)}" for group, rows in groups.items())
+    lines.extend(f"- `{status}` — {count}" for status, count in sorted(statuses.items()))
+    for group, rows in groups.items():
+        lines += ["", f"## {group} metrics", "", *report_group(rows)]
     return "\n".join(lines)
 
 
@@ -278,27 +309,33 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--data", type=Path, default=DEFAULT_DATA, help="Labelled CSV")
     parser.add_argument("--out", type=Path, default=DEFAULT_REPORT, help="Markdown report")
     parser.add_argument("--cache", type=Path, default=DEFAULT_CACHE, help="SQLite prediction cache")
+    parser.add_argument("--mode", choices=get_args(Mode), default="hybrid", help="Scoring mode (default: hybrid)")
+    parser.add_argument("--limit", type=int, help="Score the first N rows")
     parser.add_argument(
         "--interval", type=float, default=DEFAULT_INTERVAL,
-        help="Minimum seconds between provider requests (default: 15)",
+        help="Minimum seconds between requests to each provider (default: 15)",
     )
     args = parser.parse_args(argv)
     if not math.isfinite(args.interval) or args.interval <= 0:
         parser.error("--interval must be a positive finite number.")
+    if args.limit is not None and args.limit <= 0:
+        parser.error("--limit must be positive.")
     if len({path.resolve() for path in (args.data, args.out, args.cache)}) != 3:
         parser.error("--data, --out and --cache must be distinct paths.")
     try:
-        examples = read_examples(args.data)
+        examples = read_examples(args.data, args.limit)
     except FileNotFoundError:
         parser.exit(1, f"Evaluation CSV missing at {args.data}.\n")
     except (DatasetError, csv.Error, UnicodeError, OSError) as error:
         detail = str(error) if isinstance(error, DatasetError) else "Could not read a valid UTF-8 CSV."
         parser.exit(1, f"{detail}\n")
 
-    load_dotenv(ROOT / ".env")
-    assessor = configured_assessor()
-    predictions = asyncio.run(evaluate(examples, assessor, args.cache, interval=args.interval))
-    write_report(args.out, render_report(examples, predictions))
+    assessor = Assessor(None)
+    if args.mode != "rules":
+        load_dotenv(ROOT / ".env")
+        assessor = configured_assessor(retries=True, interval=args.interval)
+    predictions = asyncio.run(evaluate(examples, assessor, args.cache, mode=args.mode, progress=True))
+    write_report(args.out, render_report(examples, predictions, args.mode))
     return 0
 
 

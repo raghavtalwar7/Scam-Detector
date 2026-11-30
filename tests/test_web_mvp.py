@@ -36,10 +36,12 @@ def test_live_routes(client_and_provider):
     assert 'id="aftermath"' in page.text
     assert 'href="/static/style.css"' in page.text
     assert 'src="/static/check.js"' in page.text
+    assert "Google Gemini, Groq, or both may receive the message text." in page.text
     assert client.get("/static/style.css").status_code == 200
     script = client.get("/static/check.js")
     assert script.status_code == 200
     assert 'fetch("/check",' in script.text
+    assert "Checked with rules and AI." in script.text
     provider.assert_not_awaited()
 
 
