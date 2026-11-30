@@ -1,5 +1,11 @@
-from app.detector.contract import CheckResponse, LLMStatus, Tactic, Verdict
-from app.detector.llm import Assessment
+from app.detector.contract import (
+    CheckRequest,
+    CheckResponse,
+    LLMStatus,
+    Tactic,
+    Verdict,
+)
+from app.detector.llm import Assessment, Assessor
 from app.detector.rules import (
     PARCEL,
     STRONG_SIGNAL_WEIGHT,
@@ -26,6 +32,11 @@ AFTERMATH_FIRST = {
     "crypto": "If you sent crypto, contact the exchange you used through its official app or website.",
     "unknown": "If you shared payment details or sent money, contact your bank or payment provider.",
 }
+
+
+async def detect(payload: CheckRequest, assessor: Assessor) -> CheckResponse:
+    assessment, llm_status = await assessor.assess(payload.message)
+    return merge(payload.message, assessment, payload.sender, llm_status=llm_status)
 
 
 def merge(
