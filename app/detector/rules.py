@@ -8,13 +8,16 @@ LOOKALIKES = {"paypa1.com": "paypal.com", "northw1nd.example": "northwind.exampl
 SENDER_LOOKALIKES = {"paypa1": "PayPal"}
 SHORTENERS = {"bit.ly", "tinyurl.com", "t.co"}
 
+# Bypass urllib's LRU so submitted URLs do not survive the request.
+split_url = getattr(urlsplit, "__wrapped__", urlsplit)
+
 
 def url_findings(message: str) -> list[tuple[Evidence, float, Tactic]]:
     findings = []
     for match in URL.finditer(message):
         url = match.group().rstrip(".,;!?)]}")
         try:
-            parsed = urlsplit(url)
+            parsed = split_url(url)
             host = (parsed.hostname or "").rstrip(".")
         except ValueError:
             continue

@@ -1,4 +1,5 @@
 from unittest.mock import AsyncMock
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -6,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from app import api
 from app.detector.llm import Assessor, RateLimited, RawAssessment
+from app.detector.rules import url_findings
 
 
 @pytest.fixture
@@ -143,3 +145,10 @@ def test_sender_evidence_is_local_and_does_not_supply_quotes(client_and_provider
         {"check": "sender_pattern", "detail": "The sender name resembles PayPal."},
     ]
     provider.assert_awaited_once_with(message)
+
+
+def test_rule_parsing_does_not_cache_submitted_urls():
+    cache_before = urlsplit.cache_info()
+    message = "https://account:example@ordinary.example/path?private=example#fragment"
+    assert url_findings(message) == []
+    assert urlsplit.cache_info() == cache_before
