@@ -1,3 +1,4 @@
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -8,9 +9,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.bot import router as telegram_router
 from app.detector.contract import CheckRequest, CheckResponse
 from app.detector.llm import configured_assessor
-from app.detector.merge import merge
+from app.detector.merge import detect
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -19,10 +21,12 @@ ROOT = Path(__file__).resolve().parent.parent
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     load_dotenv(ROOT / ".env")
     app.state.assessor = configured_assessor()
+    app.state.telegram_webhook_secret = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
     yield
 
 
 app = FastAPI(lifespan=lifespan)
+app.include_router(telegram_router)
 app.mount("/static", StaticFiles(directory=ROOT / "web"), name="static")
 
 
@@ -48,5 +52,4 @@ async def health() -> dict[str, str]:
 @app.post("/check", response_model=CheckResponse)
 async def check(payload: CheckRequest, request: Request, response: Response) -> CheckResponse:
     response.headers["Cache-Control"] = "no-store"
-    assessment, llm_status = await request.app.state.assessor.assess(payload.message)
-    return merge(payload.message, assessment, payload.sender, llm_status=llm_status)
+    return await detect(payload, request.app.state.assessor)

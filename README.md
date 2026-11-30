@@ -26,3 +26,9 @@ FastAPI serves the page at `/`, its CSS and JavaScript under `/static/`, and the
 | --- | --- |
 | `GEMINI_API_KEY` | Set this in Render to enable Gemini analysis with a free-tier API key. |
 | `LLM_PROVIDER` | Optional provider selector. Gemini is the supported provider and the default. |
+
+## Connect a Telegram bot
+
+1. Set `TELEGRAM_WEBHOOK_SECRET` on the FastAPI service to a random value using letters, numbers, `_`, or `-`, then restart the service.
+2. Use your bot token to call Telegram's `setWebhook` method. Set `url` to the public HTTPS URL ending in `/telegram/webhook`, `secret_token` to the same secret, and `allowed_updates` to `["message"]`. Telegram sends the reply from the webhook response. [Telegram webhook documentation](https://core.telegram.org/bots/api#setwebhook)
+3. Open your bot in Telegram and send `/start` to see how messages are checked. Forward a text message or paste its text to get a reply in English.
