@@ -105,6 +105,15 @@ def report_section(report: str) -> str:
     return re.sub(r"^(#{2,}) ", r"#\1 ", report.partition("\n")[2].strip(), flags=re.MULTILINE)
 
 
+def append_evidence(week: date, log: Path) -> None:
+    with log.open("a", encoding="utf-8") as file:
+        file.write(
+            f"| {week} | Automate | Publish weekly phishing evaluation | Cloud | unknown | unknown | unknown "
+            "| this PR | Ran the rules-only detector on the labelled sample and fresh feed cases "
+            "and generated the Markdown report. |\n"
+        )
+
+
 def read_recall(path: Path) -> Recall:
     summaries = SUMMARY.findall(path.read_text(encoding="utf-8"))
     if len(summaries) != 1:
@@ -158,6 +167,9 @@ def main() -> None:
     report.add_argument("labelled_report", type=Path)
     report.add_argument("feed_report", type=Path)
     report.add_argument("output", type=Path)
+    evidence = commands.add_parser("record-evidence")
+    evidence.add_argument("week", type=date.fromisoformat)
+    evidence.add_argument("log", type=Path)
     alert = commands.add_parser("alert")
     alert.add_argument("week", type=date.fromisoformat)
     alert.add_argument("reports", type=Path)
@@ -167,6 +179,8 @@ def main() -> None:
         print(f"Prepared {prepare_feed(args.feed, args.output)} synthetic feed messages.")
     elif args.command == "assemble":
         assemble(args.week, args.labelled_report, args.feed_report, args.output)
+    elif args.command == "record-evidence":
+        append_evidence(args.week, args.log)
     else:
         open_alert(args.reports, args.week, args.report_url)
 

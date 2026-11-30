@@ -9,6 +9,8 @@ Each run evaluates two sets with the shared detector in rules-only mode. It need
 
 Both results go in `eval/reports/weekly/<YYYY-MM-DD>.md` through one PR per week. The existing repository Actions secret `AUTOMERGE_TOKEN` must allow pushing the report branch and creating a PR so the normal PR checks can run. The workflow uses its GitHub token with `issues: write` to create alerts. A retry reuses the report already committed to the default branch or to the weekly report branch. A failed or empty feed download fails the run before publishing a new report.
 
+Each report PR appends one row to `docs/evidence-log.md` using the report week. The workflow has no Codex task header, so it records the model, effort, and reason as `unknown`.
+
 ## Recall regression alerts
 
 The alert compares strict recall on the labelled sample with the report for the Monday exactly seven days earlier on the default branch. Strict recall is the share of scam-labelled rows that received `likely_scam`. The comparison uses the exact counts in each Markdown report. It opens an issue for a drop greater than 5 percentage points. A drop of exactly 5 points produces no issue.

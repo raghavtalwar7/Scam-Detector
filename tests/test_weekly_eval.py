@@ -125,3 +125,18 @@ def test_assembled_report_records_exact_recall(tmp_path):
     counts = weekly.read_recall(output)
     assert (counts.hits, counts.total) == (1, positives)
     assert len(counts.sample) == 64
+
+
+def test_generated_evidence_row_preserves_existing_rows(tmp_path):
+    log = tmp_path / "evidence-log.md"
+    original = "| Date | Stage | Task |\n| --- | --- | --- |\n| Existing row |\n"
+    log.write_text(original, encoding="utf-8")
+
+    weekly.append_evidence(WEEK, log)
+
+    expected_row = (
+        "| 2026-11-30 | Automate | Publish weekly phishing evaluation | Cloud | unknown | unknown | unknown "
+        "| this PR | Ran the rules-only detector on the labelled sample and fresh feed cases "
+        "and generated the Markdown report. |\n"
+    )
+    assert log.read_text(encoding="utf-8") == original + expected_row

@@ -84,7 +84,8 @@ jobs:
             if [[ "$REPORT_STATE" == new ]]; then
               git config user.name 'github-actions[bot]'
               git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-              git add -- "$REPORT"
+              python -m eval.weekly record-evidence "$WEEK" docs/evidence-log.md
+              git add -- "$REPORT" docs/evidence-log.md
               git commit -m "[Automate] Publish weekly phishing evaluation for $WEEK"
               gh auth setup-git
               git push origin "HEAD:refs/heads/$REPORT_BRANCH"
@@ -93,7 +94,7 @@ jobs:
             if [[ -z "$url" ]]; then
               url=$(gh pr create --head "$REPORT_BRANCH" --base "$BASE_BRANCH" \
                 --title "[Automate] Publish weekly phishing evaluation for $WEEK" \
-                --body "Automate stage. Generated the $WEEK report by running the detector in rules-only mode on the labelled sample and fresh feed messages.")
+                --body "Automate stage. Generated the $WEEK report by running the detector in rules-only mode on the labelled sample and fresh feed messages. This scheduled workflow has no Codex task header, so model, effort, and reason are recorded as unknown in the evidence log.")
             fi
           fi
           echo "url=$url" >> "$GITHUB_OUTPUT"
