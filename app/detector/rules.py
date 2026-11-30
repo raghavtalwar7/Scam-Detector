@@ -1,0 +1,46 @@
+import re
+from urllib.parse import urlsplit
+
+from app.detector.contract import Evidence, Tactic
+
+URL = re.compile(r"https?://[^\s<>\x22\x27]+", re.IGNORECASE)
+LOOKALIKES = {"paypa1.com": "paypal.com", "northw1nd.example": "northwind.example"}
+SENDER_LOOKALIKES = {"paypa1": "PayPal"}
+SHORTENERS = {"bit.ly", "tinyurl.com", "t.co"}
+
+
+def url_findings(message: str) -> list[tuple[Evidence, float, Tactic]]:
+    findings = []
+    for match in URL.finditer(message):
+        url = match.group().rstrip(".,;!?)]}")
+        try:
+            parsed = urlsplit(url)
+            host = (parsed.hostname or "").rstrip(".")
+        except ValueError:
+            continue
+        if host not in LOOKALIKES and host not in SHORTENERS:
+            continue
+        original_host = parsed.netloc.rsplit("@", 1)[-1].split(":", 1)[0].rstrip(".")
+        official = LOOKALIKES.get(host)
+        if official:
+            findings.append((
+                Evidence(check="lookalike_domain", detail=f"{host} resembles {official}."),
+                0.80,
+                Tactic(name="lookalike_link", quote=original_host, why=f"This address resembles {official}."),
+            ))
+        if host in SHORTENERS:
+            findings.append((
+                Evidence(check="obscured_url", detail=f"{host} is a link shortener."),
+                0.25,
+                Tactic(name="obscured_link", quote=original_host, why="This short link hides where it goes."),
+            ))
+    return findings
+
+
+def sender_finding(sender: str | None) -> tuple[Evidence, float] | None:
+    official = SENDER_LOOKALIKES.get((sender or "").strip().casefold())
+    if official:
+        return Evidence(
+            check="sender_pattern", detail=f"The sender name resembles {official}.",
+        ), 0.20
+    return None

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Second Look</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/check.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Second Look</h1>
+      <p>Check a message before you reply, click, or pay.</p>
+    </header>
+
+    <form id="check-form">
+      <label for="message">Paste the message</label>
+      <textarea id="message" rows="6" required></textarea>
+      <label for="sender">Sender <span>(optional)</span></label>
+      <input id="sender" type="text">
+      <p class="hint" id="privacy">Gemini may receive the message text. Remove any passwords or codes before checking.</p>
+      <button type="submit" aria-describedby="privacy">Check message</button>
+    </form>
+    <p id="status" role="status"></p>
+
+    <section id="result" aria-labelledby="verdict" hidden>
+      <h2 id="verdict" tabindex="-1"></h2>
+      <p id="preview"></p>
+      <div id="explanations" hidden>
+        <h3>What we noticed</h3>
+        <ul id="clues"></ul>
+      </div>
+      <p id="uncertain" hidden>We couldn’t check enough to tell. Verify the message using a contact you trust.</p>
+      <h3>What to do</h3>
+      <ol id="next-steps"></ol>
+      <details id="recovery">
+        <summary>I already clicked or paid</summary>
+        <ol id="aftermath"></ol>
+      </details>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,66 @@
+from app.detector.contract import CheckResponse, Tactic, Verdict
+from app.detector.llm import Assessment
+from app.detector.rules import sender_finding, url_findings
+
+WEIGHTS = {"likely_scam": 0.80, "suspicious": 0.50, "likely_safe": 0.00}
+EXPLANATIONS = {
+    "impersonation": "The message uses a claimed identity to gain your trust.",
+    "urgency": "This wording pressures you to act quickly.",
+    "reward": "A promised reward can make the request seem worth pursuing.",
+    "trust_building": "This wording makes the sender or offer seem more trustworthy.",
+    "payment_request": "The message asks you to send money.",
+    "sensitive_information_request": "The message asks for private information.",
+    "channel_switch": "The message asks you to use a contact chosen by the sender.",
+}
+AFTERMATH_FIRST = {
+    "parcel": "If you entered card details or paid, call your card provider using the number on your card.",
+    "bank": "If you shared banking details or a code, call your bank using the number on your card.",
+    "family": "If you sent money, ask your bank about stopping the transfer. Call your relative on their saved number.",
+    "job": "If you paid a fee or deposit, contact your bank or payment provider about the payment.",
+    "crypto": "If you sent crypto, contact the exchange you used through its official app or website.",
+    "unknown": "If you shared payment details or sent money, contact your bank or payment provider.",
+}
+
+
+def merge(message: str, assessment: Assessment | None, sender: str | None = None) -> CheckResponse:
+    findings = url_findings(message)
+    evidence = {
+        (weight, finding.check, finding.detail): finding for finding, weight, _ in findings
+    }
+    if sender_signal := sender_finding(sender):
+        finding, weight = sender_signal
+        evidence[weight, finding.check, finding.detail] = finding
+    rule_score = max((weight for weight, _, _ in evidence), default=0.0)
+    score = max(rule_score, WEIGHTS[assessment.verdict] if assessment else 0.40)
+    verdict: Verdict = "likely_safe"
+    if score >= 0.80:
+        verdict = "likely_scam"
+    elif score >= 0.40:
+        verdict = "suspicious"
+
+    tactics = {(tactic.name, tactic.quote): tactic for _, _, tactic in findings}
+    if assessment:
+        for span in assessment.spans:
+            quote = message[span.start:span.end]
+            tactics[span.name, quote] = Tactic(
+                name=span.name, quote=quote, why=EXPLANATIONS[span.name],
+            )
+
+    next_steps = ["Check the claim using an official app or a number you already know."]
+    if verdict == "likely_safe":
+        next_steps = ["Check independently before sending money or sharing private information."]
+    else:
+        next_steps.insert(0, "Pause before replying, opening links, paying, or sharing details.")
+    scam_type = assessment.scam_type if assessment else "unknown"
+    return CheckResponse(
+        verdict=verdict,
+        score=score,
+        tactics=sorted(tactics.values(), key=lambda tactic: (message.index(tactic.quote), tactic.name)),
+        evidence=[evidence[key] for key in sorted(evidence, key=lambda key: (-key[0], key[1], key[2]))],
+        next_steps=next_steps,
+        aftermath=[
+            AFTERMATH_FIRST[scam_type],
+            "If you entered a password, change it using the official app or website.",
+            "If you only opened the page, close it.",
+        ],
+    )
