@@ -281,6 +281,7 @@ def test_gate_runs_independently_of_auto_merge_and_propagates_failures():
         assert "continue-on-error" not in job
     assert "    if:" not in required_check
     assert "run: python scripts/wait_for_codex_review.py\n" in required_check
+    assert "contents: write" in required_check
     assert "pull-requests: write" in required_check
     assert "RESOLVE_CODEX_THREADS: ${{ github.event.pull_request.head.repo.full_name == github.repository }}" in required_check
     assert "gh pr merge --auto --squash" in auto_merge

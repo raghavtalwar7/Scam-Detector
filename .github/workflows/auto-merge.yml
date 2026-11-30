@@ -30,7 +30,8 @@ jobs:
 
   codex-review:
     permissions:
-      contents: read
+      # GitHub requires repository write access for resolveReviewThread.
+      contents: write
       pull-requests: write
     runs-on: ubuntu-latest
     timeout-minutes: 25
