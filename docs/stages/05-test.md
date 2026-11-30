@@ -48,3 +48,5 @@ Both hybrid runs used a model assessment on all 60 rows, with Gemini configured 
 Four of the 12 historical misses appeared in the stratified sample. Two moved from `suspicious` to `likely_scam`, one stayed `suspicious`, and one moved from `likely_safe` to `suspicious` compared with the original cache. The historical 20-row run and the paired runs overlap, so the paired sample is only a check on this curated dataset. The public links are sanitized. The synthetic figures measure performance on generated scenarios.
 
 Verified with Python 3.12, 132 offline tests, Ruff, the web script syntax check, a 460-row exact-quote check for the local rules, and a cache replay that reproduced the revised live report.
+
+The review follow-up added regression tests for full winnings amounts and quotes interrupted by a URL. All 135 offline tests and Ruff passed. Comparing the rules before and after the follow-up produced identical findings, verdicts, and scores on the paired 60 and on all 460 rows.

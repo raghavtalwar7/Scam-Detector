@@ -45,7 +45,7 @@ ACCOUNT_ACTION = re.compile(
 )
 REWARD_LURE = re.compile(
     r"\b(?:claim (?:(?:your|the|this) )?(?:cash )?(?:prize|winnings|grant|reward|(?:tax )?refund)"
-    r"|(?:you have|you've|you) won (?:a |the )?(?:prize|[€£$]\s*\d))\b",
+    r"|(?:you have|you've|you) won (?:a |the )?(?:prize|[€£$]\s*\d+(?:[.,]\d+)*))\b",
     re.IGNORECASE,
 )
 STRONG_SIGNAL_WEIGHT = 0.40
@@ -62,15 +62,14 @@ def text_findings(message: str) -> list[Finding]:
     route = SUPPLIED_ROUTE.search(message)
     has_link = len(text_parts) > 1
     if route or has_link:
-        text_without_urls = "\n".join(text_parts)
-        recovery = ACCOUNT_ACTION.search(text_without_urls) if has_link else None
-        if (action := route or recovery) and ACCOUNT_LURE.search(text_without_urls):
+        action = route or next((match for text in text_parts if (match := ACCOUNT_ACTION.search(text))), None)
+        if action and any(ACCOUNT_LURE.search(text) for text in text_parts):
             why = "The message points you to its own contact to resolve an unexpected account problem."
             findings.append((
                 Evidence(check="account_lure", detail=why), STRONG_SIGNAL_WEIGHT,
                 Tactic(name="channel_switch", quote=action[0].rstrip(".,;!?)]}"), why=why),
             ))
-        if reward := REWARD_LURE.search(text_without_urls):
+        if reward := next((match for text in text_parts if (match := REWARD_LURE.search(text))), None):
             why = "The message points you to its own contact to claim a possible reward."
             findings.append((
                 Evidence(check="reward_lure", detail=why), STRONG_SIGNAL_WEIGHT,

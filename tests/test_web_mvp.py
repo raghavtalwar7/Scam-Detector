@@ -174,6 +174,23 @@ def test_rules_only_verdict_uses_evidence(client_and_provider, message, check):
     assert all(item["quote"] in message for item in result["tactics"])
 
 
+@pytest.mark.parametrize(("message", "quote"), [
+    ("You've won $1000! Visit https://claim.example/", "You've won $1000"),
+    ("You won $1,000.50! Visit https://claim.example/", "You won $1,000.50"),
+    ("You won $ https://claim.example/ 9. Claim now.", None),
+])
+def test_rules_only_reward_quote_keeps_the_full_amount_in_one_span(client_and_provider, message, quote):
+    client, provider = client_and_provider
+    provider.side_effect = RateLimited
+    response = client.post("/check", json={"message": message})
+    assert response.status_code == 200
+    result = response.json()
+    assert (result["analysis_source"], result["llm_status"]) == ("rules_only", "rate_limited")
+    assert result["verdict"] == ("suspicious" if quote else "likely_safe")
+    assert [item["check"] for item in result["evidence"]] == (["reward_lure"] if quote else [])
+    assert [item["quote"] for item in result["tactics"]] == ([quote] if quote else [])
+
+
 @pytest.mark.parametrize(("failure", "status"), [
     (httpx.ReadTimeout("private detail"), "timeout"), (ValueError("private detail"), "invalid_response"),
 ])
