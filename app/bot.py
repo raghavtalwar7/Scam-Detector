@@ -1,7 +1,9 @@
 import json
 import logging
+import re
 from collections import OrderedDict
 from hmac import compare_digest
+from http.client import HTTPException as HTTPClientError
 from sqlite3 import Error as SQLiteError
 from urllib.request import Request as TelegramRequest
 from urllib.request import urlopen
@@ -22,6 +24,7 @@ from app.detector.contract import (
 from app.detector.llm import Assessor
 from app.detector.merge import DetectionResult, detect
 from app.guardians import GuardianStore
+from app.vision import MAX_IMAGE_BYTES, ScreenshotError, read_screenshot
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -44,8 +47,8 @@ TACTICS: dict[TacticName, str] = {
     "suspicious_link": "Uses an unusual link",
 }
 HELP = (
-    "Forward a text message or paste the words you want checked. "
-    "Second Look does not save your text. If an AI check is set up, it sees the text. "
+    "Forward a text message or paste the words you want checked. You can also send a screenshot up to 2 MB. "
+    "Second Look does not save your text or image. An AI service may receive your image or message text. "
     "Remove private details before sharing. Send /guardian to set up guardian alerts."
 )
 SCAM_TYPES: dict[ScamType, str] = {
@@ -85,11 +88,19 @@ class ForwardOrigin(BaseModel):
         )
 
 
+class PhotoSize(BaseModel):
+    file_id: str
+    file_size: int | None = None
+    width: int = 0
+    height: int = 0
+
+
 class Message(BaseModel):
     chat: Chat
     sender: Sender | None = Field(default=None, alias="from")
     text: str | None = None
     forward_origin: ForwardOrigin | None = None
+    photo: list[PhotoSize] = Field(default_factory=list)
 
 
 class Update(BaseModel):
@@ -107,14 +118,50 @@ def format_reply(result: CheckResponse) -> str:
     return f"{heading}\n\nWhat stood out\n{signs}\n\nWhat to do next\n{steps}"
 
 
-async def check_message(message: Message, assessor: Assessor) -> DetectionResult | str:
-    if message.text is None or (message.forward_origin is None and message.text == "/start"):
-        return HELP
-    sender = message.forward_origin.original_sender() if message.forward_origin else None
+def download_photo(token: str, photo: PhotoSize) -> bytes:
+    if photo.file_size is not None and photo.file_size > MAX_IMAGE_BYTES:
+        raise ScreenshotError(413, "Send a screenshot up to 2 MB.")
+    # Keep the Telegram token and file path out of HTTP client logs.
+    request = TelegramRequest(
+        f"https://api.telegram.org/bot{token}/getFile",
+        data=json.dumps({"file_id": photo.file_id}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
     try:
-        payload = CheckRequest(message=message.text, sender=sender)
-    except ValidationError:
-        return "Send a text message with 1 to 8,000 characters."
+        with urlopen(request, timeout=5) as response:
+            metadata = json.loads(response.read(16 * 1024))
+        if metadata["ok"] is not True:
+            raise ValueError("Telegram file unavailable")
+        path = metadata["result"]["file_path"]
+        if not re.fullmatch(r"(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.[A-Za-z0-9]+", path):
+            raise ValueError("Invalid Telegram file path")
+        with urlopen(f"https://api.telegram.org/file/bot{token}/{path}", timeout=5) as response:
+            image = response.read(MAX_IMAGE_BYTES + 1)
+    except (OSError, HTTPClientError, ValueError, LookupError, TypeError):
+        raise ScreenshotError(503, "Couldn't get the photo from Telegram. Try again or paste its text.") from None
+    if len(image) > MAX_IMAGE_BYTES:
+        raise ScreenshotError(413, "Send a screenshot up to 2 MB.")
+    return image
+
+
+async def check_message(message: Message, assessor: Assessor, token: str) -> DetectionResult | str:
+    sender = message.forward_origin.original_sender() if message.forward_origin else None
+    if message.photo:
+        if not token:
+            return "Screenshot reading isn't set up. Paste the message text instead."
+        photo = max(message.photo, key=lambda size: size.width * size.height)
+        try:
+            image = await run_in_threadpool(download_photo, token, photo)
+            payload = await read_screenshot(image, sender)
+        except ScreenshotError as error:
+            return str(error)
+    else:
+        if message.text is None or (message.forward_origin is None and message.text == "/start"):
+            return HELP
+        try:
+            payload = CheckRequest(message=message.text, sender=sender)
+        except ValidationError:
+            return "Send a text message with 1 to 8,000 characters."
     try:
         return await detect(payload, assessor)
     except Exception:  # noqa: BLE001 - detector errors can contain submitted text.
@@ -221,7 +268,7 @@ async def telegram_webhook(request: Request) -> Response:
     text = await run_in_threadpool(guardian_command, message, state.guardians, bool(token))
     background = None
     if text is None:
-        result = await check_message(message, state.assessor)
+        result = await check_message(message, state.assessor, token)
         if isinstance(result, str):
             text = result
         else:

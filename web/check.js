@@ -75,30 +75,44 @@ form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const message = byId("message").value;
   const sender = byId("sender").value;
+  const screenshot = byId("screenshot").files[0];
   result.hidden = true;
-  if (!message.trim() || [...message].length > 8000 || [...sender].length > 256) {
+  byId("preview").replaceChildren();
+  byId("clues").replaceChildren();
+  if (screenshot && screenshot.size > 2 * 1024 * 1024) {
+    statusMessage.textContent = "Choose an image up to 2 MB.";
+    return;
+  }
+  if (!screenshot && (!message.trim() || [...message].length > 8000 || [...sender].length > 256)) {
     statusMessage.textContent = "Enter a message up to 8,000 characters and a sender up to 256 characters.";
     return;
   }
 
   const button = form.querySelector("button");
   button.disabled = true;
-  statusMessage.textContent = "Checking your message…";
+  statusMessage.textContent = screenshot ? "Reading your screenshot…" : "Checking your message…";
   try {
-    const response = await fetch("/check", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message, sender }),
-    });
-    if (!response.ok) throw new Error("Check failed");
+    const response = screenshot
+      ? await fetch("/check/screenshot", { method: "POST", body: screenshot })
+      : await fetch("/check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message, sender }),
+        });
     const data = await response.json();
+    if (!response.ok) {
+      statusMessage.textContent = typeof data.detail === "string"
+        ? data.detail
+        : "We couldn’t check this message. Please try again.";
+      return;
+    }
     const heading = byId("verdict");
     heading.textContent = verdicts[data.verdict];
     const reason = rulesOnlyReasons[data.llm_status] ?? "";
     byId("analysis-source").textContent = data.analysis_source === "llm"
       ? "Checked with rules and AI."
       : `Checked with rules only. ${reason}`.trim();
-    highlight(message, data.tactics);
+    highlight(screenshot ? data.message : message, data.tactics);
     const clues = data.tactics.map(({ name, quote, why }) => labels[name] + " — “" + quote + "” " + why);
     const explanations = new Set(data.tactics.map(({ why }) => why));
     for (const { detail } of data.evidence) {

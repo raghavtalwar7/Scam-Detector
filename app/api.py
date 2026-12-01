@@ -15,6 +15,7 @@ from app.detector.contract import CheckRequest, CheckResponse
 from app.detector.llm import configured_assessor
 from app.detector.merge import detect
 from app.guardians import GuardianStore
+from app.vision import MAX_IMAGE_BYTES, ScreenshotError, read_screenshot
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -58,3 +59,33 @@ async def health() -> dict[str, str]:
 async def check(payload: CheckRequest, request: Request, response: Response) -> CheckResponse:
     response.headers["Cache-Control"] = "no-store"
     return await detect(payload, request.app.state.assessor)
+
+
+class ScreenshotResponse(CheckResponse):
+    message: str
+
+
+@app.post("/check/screenshot", response_model=ScreenshotResponse)
+async def check_screenshot(request: Request, response: Response) -> Response | ScreenshotResponse:
+    no_store = {"Cache-Control": "no-store"}
+    image = bytearray()
+    try:
+        # Read the raw upload incrementally so no multipart parser can spool it to disk.
+        async for chunk in request.stream():
+            if len(image) + len(chunk) > MAX_IMAGE_BYTES:
+                raise ScreenshotError(413, "Choose an image up to 2 MB.")
+            image.extend(chunk)
+        payload = await read_screenshot(image)
+    except ScreenshotError as error:
+        return JSONResponse({"detail": str(error)}, status_code=error.status, headers=no_store)
+    finally:
+        image.clear()
+    try:
+        result = await detect(payload, request.app.state.assessor)
+    except Exception:  # noqa: BLE001 - detector errors can contain the extracted text.
+        return JSONResponse(
+            {"detail": "Couldn't check the screenshot text. Please try again."},
+            status_code=503, headers=no_store,
+        )
+    response.headers.update(no_store)
+    return ScreenshotResponse(message=payload.message, **result.model_dump())

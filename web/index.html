@@ -16,10 +16,12 @@
 
     <form id="check-form">
       <label for="message">Paste the message</label>
-      <textarea id="message" rows="6" required></textarea>
-      <label for="sender">Sender <span>(optional)</span></label>
+      <textarea id="message" rows="6"></textarea>
+      <label for="screenshot">Or choose a screenshot <span>(PNG, JPEG, or WebP, up to 2 MB)</span></label>
+      <input id="screenshot" type="file" accept="image/png,image/jpeg,image/webp">
+      <label for="sender">Sender <span>(optional, for pasted text)</span></label>
       <input id="sender" type="text">
-      <p class="hint" id="privacy">Google Gemini, Groq, or both may receive the message text. Remove any passwords or codes before checking.</p>
+      <p class="hint" id="privacy">Google Gemini, Groq, or both may receive the screenshot or message text. Remove passwords or codes before sharing.</p>
       <button type="submit" aria-describedby="privacy">Check message</button>
     </form>
     <p id="status" role="status"></p>
