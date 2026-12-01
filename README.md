@@ -2,6 +2,8 @@
 
 [Open the live app](https://second-look-1lk5.onrender.com) · [Open the Telegram bot](https://t.me/Secondlook_scamcheck_bot)
 
+![Second Look checks a parcel scam example, highlights warning signs, shows what to do, and opens the screenshot tab.](docs/media/demo.gif)
+
 Second Look checks messages for signs of a scam, explains what it found, and suggests what to do next.
 
 ## Results
@@ -23,6 +25,8 @@ uvicorn app.api:app --reload
 ```
 
 Open `http://127.0.0.1:8000/` in your browser.
+
+[Regenerate the README demo](docs/demo-recording.md).
 
 ## Check a screenshot
 
