@@ -272,3 +272,24 @@ The offline browser tests use mocked responses. Install the optional Playwright 
 | Desktop result, 1440 px | | [Dark](../screenshots/after-desktop-dark-result.png) |
 
 The result screenshots use the same synthetic message and mocked verdict.
+
+## Web redesign second pass
+
+The home page leads with “Check before you click.” A single Manrope family, normal headline spacing, and cream and pine surfaces give the form a clearer hierarchy. Body text starts at 18 px and uses system fonts if Google Fonts is unavailable. The trust strip links to the README Results and shows the full sample of 460 messages, with 300 public and 160 synthetic. Keep the strip in sync with the README when those figures change.
+
+Keyboard-operable **Paste text** and **Screenshot** tabs keep the two inputs separate. The screenshot tab supports the file picker and drag and drop, validates the format and size, and previews the file on the device before upload. The three examples fill the text box without starting a check. The optional sender field remains available for pasted text.
+
+The verdict pairs words and an icon with a color and a labeled risk meter. Short tags sit next to exact highlighted phrases, with longer explanations underneath. Both advice sections are keyboard-operable disclosures. **Copy to share** copies the verdict, score, and next steps and leaves out the original message and screenshot. A selectable summary is available if clipboard access fails.
+
+Result, score, highlight, example, hover, scroll, and theme effects use short transitions. The waiting panel rotates plain-language messages. Reduced motion shows the final states immediately and keeps the first waiting message steady. The page uses a moon for the dark option and a sun for the light option. The sections below the checker explain the three steps, show a sample Telegram bot reply, explain guardian alerts, and summarize privacy.
+
+Chrome checks covered both themes, keyboard tabs and disclosures, the file picker and drag and drop, clipboards, reduced motion, WCAG AA contrast thresholds, 320 px reflow, and 200% text resizing. Axe reported no violations on the tested text, screenshot, validation, and verdict screens in either theme. The local FastAPI form also checked all three examples with rules alone. [W3C tabs pattern](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/)
+
+| View | Before | After |
+| --- | --- | --- |
+| Light desktop form, 1440 px | [Before](../screenshots/product-before-desktop.png) | [After](../screenshots/product-after-desktop.png) |
+| Light phone result, 390 px | [Before](../screenshots/product-before-phone.png) | [After](../screenshots/product-after-phone.png) |
+| Dark desktop result, 1440 px | | [After](../screenshots/product-after-dark.png) |
+| Light desktop screenshot preview, 1440 px | | [After](../screenshots/product-after-screenshot.png) |
+
+The result captures use the same synthetic parcel message and mocked verdict. The upload capture uses a synthetic screenshot.

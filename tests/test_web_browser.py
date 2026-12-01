@@ -1,4 +1,6 @@
 import os
+import re
+from base64 import b64decode
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
@@ -13,6 +15,8 @@ ASSETS = {
 }
 URL = "http://second-look.test/"
 BOT = "https://t.me/Secondlook_scamcheck_bot"
+PNG = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0uUAAAAASUVORK5CYII=")
+IMAGE = {"name": "screenshot.png", "mimeType": "image/png", "buffer": PNG}
 
 
 @pytest.fixture(scope="module")
@@ -50,9 +54,10 @@ def open_page(web_browser):
         page.close()
 
 
-def result(verdict, *, tactics=(), evidence=()):
+def result(verdict, *, score=0.8, tactics=(), evidence=()):
     return {
         "verdict": verdict,
+        "score": score,
         "analysis_source": "llm",
         "llm_status": "used",
         "tactics": list(tactics),
@@ -70,15 +75,24 @@ def test_keyboard_check_announces_wait_and_renders_exact_phrases(open_page):
     page.keyboard.press("Tab")
     expect(page.get_by_role("button", name="Dark mode")).to_be_focused()
     page.keyboard.press("Tab")
+    expect(page.get_by_role("link", name="300 public", exact=False)).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(page.get_by_role("tab", name="Paste text")).to_be_focused()
+    page.keyboard.press("Tab")
     expect(page.get_by_label("Paste the message")).to_be_focused()
     page.keyboard.insert_text(message)
+    page.keyboard.press("Tab")
+    expect(page.get_by_role("button", name="Parcel scam")).to_be_focused()
+    page.keyboard.press("Tab")
+    page.keyboard.press("Tab")
+    page.keyboard.press("Tab")
+    expect(page.get_by_text("Add sender (optional)")).to_be_focused()
+    page.keyboard.press("Space")
     page.keyboard.press("Tab")
     expect(page.get_by_label("Sender")).to_be_focused()
     page.keyboard.insert_text("Unknown")
     page.keyboard.press("Tab")
-    expect(page.get_by_label("Or choose a screenshot")).to_be_focused()
-    page.keyboard.press("Tab")
-    expect(page.get_by_role("link", name="How your message is used")).to_be_focused()
+    expect(page.get_by_role("link", name="Privacy")).to_be_focused()
     page.keyboard.press("Tab")
     button = page.get_by_role("button", name="Check message")
     expect(button).to_be_focused()
@@ -86,7 +100,7 @@ def test_keyboard_check_announces_wait_and_renders_exact_phrases(open_page):
     pending = page.get_by_role("button", name="Checking…")
     expect(pending).to_be_disabled()
     expect(pending).to_be_focused()
-    expect(page.get_by_role("status")).to_contain_text("about 30 seconds to wake up")
+    expect(page.locator("#checking-status")).to_contain_text("a minute to wake up")
     page.keyboard.press("Enter")
     page.locator("#message").fill("A different draft")
     assert len(checks) == 1
@@ -103,16 +117,26 @@ def test_keyboard_check_announces_wait_and_renders_exact_phrases(open_page):
 
     expect(page.get_by_role("heading", name="Likely a scam")).to_be_focused()
     expect(page.locator("#verdict-icon")).to_have_text("×")
-    expect(page.get_by_role("status")).to_be_empty()
+    expect(page.locator("#checking-status")).to_be_empty()
     expect(button).to_be_enabled()
-    expect(page.locator("#preview")).to_have_text(message)
+    assert page.locator("#preview").evaluate("""element => {
+        const original = element.cloneNode(true);
+        original.querySelectorAll(".inline-clue").forEach(tag => tag.remove());
+        return original.textContent;
+    }""") == message
     expect(page.locator("#preview img, #clues b")).to_have_count(0)
     expect(page.locator("#preview mark")).to_have_text(["Pay right now", "Pay right now"])
+    expect(page.locator("#preview .inline-clue")).to_have_text(["Payment · Pressure", "Payment · Pressure"])
+    expect(page.get_by_role("meter", name="Scam risk score")).to_have_attribute("aria-valuenow", "80")
     expect(page.locator(".clue-tag")).to_have_text(["Asks for money", "Pressure to act quickly"])
     expect(page.locator("#clues li")).to_have_count(3)
     expect(page.locator("#clues li").nth(2)).to_have_text("The sender is unfamiliar.")
     expect(page.locator("#next-steps li")).to_have_count(1)
     expect(page.locator("#aftermath li")).to_be_visible()
+    page.keyboard.press("Tab")
+    expect(page.get_by_text("What to do", exact=True)).to_be_focused()
+    page.keyboard.press("Space")
+    expect(page.locator("#next-steps li")).to_be_hidden()
     page.keyboard.press("Tab")
     expect(page.get_by_text("I already clicked or paid")).to_be_focused()
     page.keyboard.press("Space")
@@ -153,7 +177,9 @@ def test_invalid_input_points_to_the_field(open_page, message, sender, field, wa
     checks = []
     page.route("**/check", lambda route: checks.append(route))
     page.locator("#message").fill(message)
-    page.locator("#sender").fill(sender)
+    if sender:
+        page.get_by_text("Add sender (optional)").click()
+        page.locator("#sender").fill(sender)
     page.get_by_role("button", name="Check message").click()
     expect(page.locator("#" + field)).to_be_focused()
     expect(page.locator("#" + field)).to_have_attribute("aria-invalid", "true")
@@ -170,7 +196,7 @@ def test_failure_keeps_message_and_allows_retry(open_page):
     button = page.get_by_role("button", name="Check message")
     page.route("**/check", lambda route: route.fulfill(status=503), times=1)
     button.click()
-    expect(page.get_by_role("status")).to_contain_text("Please try again.")
+    expect(page.locator("#status")).to_contain_text("Please try again.")
     expect(page.locator("#result")).to_be_hidden()
     expect(page.get_by_label("Paste the message")).to_have_value(message)
     expect(button).to_be_enabled()
@@ -184,14 +210,16 @@ def test_theme_follows_system_until_overridden(open_page):
     page, expect = open_page(color_scheme="light")
     root = page.locator("html")
     expect(root).to_have_attribute("data-theme", "light")
+    expect(page.locator("#moon-icon")).to_be_visible()
     page.emulate_media(color_scheme="dark")
     expect(root).to_have_attribute("data-theme", "dark")
+    expect(page.locator("#sun-icon")).to_be_visible()
     page.get_by_role("button", name="Light mode").press("Space")
     expect(root).to_have_attribute("data-theme", "light")
     page.reload()
     expect(root).to_have_attribute("data-theme", "light")
     expect(page.get_by_role("link", name="Open the Second Look Telegram bot")).to_have_attribute("href", BOT)
-    page.get_by_role("link", name="How your message is used").press("Enter")
+    page.get_by_role("link", name="Privacy").press("Enter")
     expect(page.get_by_role("heading", name="Privacy")).to_be_focused()
 
 
@@ -212,9 +240,9 @@ def test_contrast_and_text_resize(open_page, theme):
     text_pairs = [
         ("text", "page"), ("text", "surface"), ("text", "field"), ("text", "guide"), ("text", "inset"),
         ("heading", "page"), ("heading", "guide"), ("heading", "surface"),
-        ("muted", "page"), ("muted", "surface"), ("muted", "field"),
-        ("link", "page"), ("link", "surface"),
-        ("action-text", "action"), ("action-text", "action-hover"), ("mark-text", "mark"),
+        ("muted", "page"), ("muted", "surface"), ("muted", "field"), ("muted", "inset"),
+        ("link", "page"), ("link", "surface"), ("link", "guide"), ("link", "inset"),
+        ("action-text", "action"), ("action-text", "action-hover"), ("text", "mark"),
         ("scam-text", "scam-bg"), ("scam-text", "surface"),
         ("suspicious-text", "suspicious-bg"), ("safe-text", "safe-bg"),
     ]
@@ -242,13 +270,127 @@ def test_screenshot_upload_uses_extracted_text_in_redesigned_result(open_page):
     ])
     data["message"] = message
     page.route("**/check/screenshot", lambda route: route.fulfill(json=data))
-    page.get_by_label("Or choose a screenshot").set_input_files({
-        "name": "screenshot.png", "mimeType": "image/png", "buffer": b"mock screenshot",
-    })
+    page.get_by_role("tab", name="Paste text").press("ArrowRight")
+    expect(page.get_by_role("tab", name="Screenshot")).to_be_focused()
+    expect(page.get_by_role("tab", name="Screenshot")).to_have_attribute("aria-selected", "true")
+    expect(page.get_by_role("tabpanel", name="Paste text", include_hidden=True)).to_be_hidden()
+    page.keyboard.press("Tab")
+    choose = page.get_by_role("button", name="Choose a screenshot")
+    expect(choose).to_be_focused()
+    with page.expect_file_chooser() as picker:
+        choose.press("Enter")
+    picker.value.set_files(IMAGE)
+    expect(page.get_by_role("img", name="Selected screenshot preview")).to_be_visible()
+    expect(page.locator("#screenshot-name")).to_have_text("screenshot.png")
     with page.expect_request("**/check/screenshot") as upload:
         page.get_by_role("button", name="Check message").click()
-    assert upload.value.post_data_buffer == b"mock screenshot"
+    assert upload.value.post_data_buffer == PNG
     expect(page.get_by_role("heading", name="Likely a scam")).to_be_focused()
-    expect(page.locator("#preview")).to_have_text(message)
+    assert page.locator("#preview").evaluate("""element => {
+        const original = element.cloneNode(true);
+        original.querySelectorAll(".inline-clue").forEach(tag => tag.remove());
+        return original.textContent;
+    }""") == message
+    expect(page.locator("#preview-heading")).to_have_text("Text from your screenshot")
     expect(page.locator("#preview mark")).to_have_text("right now")
     assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+
+
+def test_screenshot_drop_rejects_bad_files_and_keeps_tabs_independent(open_page):
+    page, expect = open_page(reduced_motion="reduce")
+    page.get_by_label("Paste the message").fill("My text draft")
+    page.get_by_role("tab", name="Paste text").press("End")
+
+    def drop(*files):
+        page.locator("#drop-zone").evaluate("""(zone, files) => {
+            const dataTransfer = new DataTransfer();
+            for (const {name, bytes, type} of files) {
+                dataTransfer.items.add(new File([new Uint8Array(bytes)], name, {type}));
+            }
+            zone.dispatchEvent(new DragEvent("dragover", {dataTransfer, cancelable: true, bubbles: true}));
+            zone.dispatchEvent(new DragEvent("drop", {dataTransfer, cancelable: true, bubbles: true}));
+        }""", files)
+
+    invalid = {"name": "wrong.txt", "bytes": [1], "type": "text/plain"}
+    drop(invalid)
+    expect(page.locator("#screenshot-error")).to_contain_text("PNG, JPEG, or WebP")
+    drop(invalid, invalid)
+    expect(page.locator("#screenshot-error")).to_have_text("Choose one screenshot at a time.")
+    page.locator("#screenshot").set_input_files({**IMAGE, "buffer": b"x" * (2 * 1024 * 1024 + 1)})
+    expect(page.locator("#screenshot-error")).to_have_text("Choose an image up to 2 MB.")
+    page.locator("#screenshot").set_input_files({**IMAGE, "buffer": b"corrupted image"})
+    expect(page.locator("#screenshot-error")).to_contain_text("couldn’t open this image")
+    drop({"name": "dragged.png", "bytes": list(PNG), "type": "image/png"})
+    expect(page.locator("#screenshot-name")).to_have_text("dragged.png")
+    expect(page.locator("#screenshot-error")).to_be_empty()
+    page.get_by_role("button", name="Remove screenshot").click()
+    expect(page.get_by_role("button", name="Choose a screenshot")).to_be_focused()
+    expect(page.locator("#screenshot-preview")).to_be_hidden()
+    page.get_by_role("button", name="Check message").click()
+    expect(page.locator("#screenshot-error")).to_have_text("Choose a screenshot to check.")
+
+    drop({"name": "dragged.png", "bytes": list(PNG), "type": "image/png"})
+    page.get_by_role("tab", name="Screenshot").press("Home")
+    expect(page.get_by_label("Paste the message")).to_have_value("My text draft")
+    page.route("**/check", lambda route: route.fulfill(json=result("likely_safe", score=0)))
+    with page.expect_request("**/check") as request:
+        page.get_by_role("button", name="Check message").click()
+    assert request.value.post_data_json == {"message": "My text draft", "sender": ""}
+    expect(page.get_by_role("heading", name="Likely safe")).to_be_visible()
+
+
+def test_share_contains_only_the_summary_and_handles_blocked_clipboard(open_page):
+    page, expect = open_page(reduced_motion="reduce")
+    page.evaluate("""() => Object.defineProperty(navigator, "clipboard", {value: {
+        writeText: async text => {
+            if (window.denyCopy) throw new Error("Permission denied");
+            window.copiedSummary = text;
+        }
+    }})""")
+    private = "Private message at https://unknown.example"
+    page.get_by_label("Paste the message").fill(private)
+    page.route("**/check", lambda route: route.fulfill(json=result("suspicious", score=0.5)))
+    page.get_by_role("button", name="Check message").click()
+    copy = page.get_by_role("button", name="Copy to share")
+    copy.click()
+    expect(page.locator("#copy-status")).to_contain_text("Summary copied")
+    summary = page.evaluate("window.copiedSummary")
+    assert summary == (
+        "Second Look result: Suspicious\nScam risk score: 50/100\n\n"
+        "What to do\n1. Check with a contact you trust."
+    )
+    assert private not in summary
+
+    page.evaluate("window.denyCopy = true")
+    copy.click()
+    fallback = page.get_by_label("Select and copy this summary")
+    expect(fallback).to_have_value(summary)
+    expect(fallback).to_be_focused()
+
+
+@pytest.mark.parametrize("motion", ["no-preference", "reduce"])
+def test_example_checking_and_result_motion(open_page, motion):
+    page, expect = open_page(viewport={"width": 390, "height": 700}, reduced_motion=motion)
+    for name, prefix in [("Parcel scam", "PostNL"), ("“Hi Mum” scam", "Hi Mum"), ("Normal message", "Dinner")]:
+        page.get_by_role("button", name=name).click()
+        expect(page.get_by_label("Paste the message")).to_have_value(re.compile("^" + prefix))
+        expect(page.locator("#example-status")).to_contain_text("example added")
+
+    page.clock.install()
+    checks = []
+    page.route("**/check", lambda route: checks.append(route))
+    page.get_by_role("button", name="Check message").click()
+    expect(page.locator("#checking-tip")).to_contain_text("sleeping server")
+    page.clock.fast_forward(5100)
+    tip = "sleeping server" if motion == "reduce" else "looking for warning signs"
+    expect(page.locator("#checking-tip")).to_contain_text(tip)
+    checks[0].fulfill(json=result("likely_safe", score=0))
+    expect(page.locator("#checking-panel")).to_be_hidden()
+    expect(page.locator("#result")).to_have_css("animation-name", "none" if motion == "reduce" else "slide-in")
+    expect(page.locator("#score-fill")).to_have_css("animation-name", "none" if motion == "reduce" else "fill-meter")
+    process = page.locator(".process")
+    process.scroll_into_view_if_needed()
+    if motion == "reduce":
+        expect(process).to_have_css("animation-name", "none")
+    else:
+        expect(process).to_have_class("process reveal-on-scroll reveal-active")

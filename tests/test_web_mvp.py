@@ -41,6 +41,10 @@ def test_live_routes(client_and_provider):
     assert 'href="/static/style.css"' in page.text
     assert 'src="/static/check.js"' in page.text
     assert 'id="screenshot" type="file"' in page.text
+    assert 'role="tablist"' in page.text
+    assert 'id="score-meter" role="meter"' in page.text
+    assert "Tested on 460 messages" in page.text
+    assert "300 public · 160 synthetic" in page.text
     assert "Google Gemini, Groq, or both may receive the screenshot or message text." in page.text
     assert client.get("/static/style.css").status_code == 200
     script = client.get("/static/check.js")
