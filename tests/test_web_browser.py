@@ -409,3 +409,36 @@ def test_link_results_appear_as_plain_text_in_result_card(open_page):
     expect(page.get_by_role("heading", name="Link checks")).to_be_visible()
     expect(page.locator("#link-details li")).to_have_text([item["detail"] for item in data["evidence"]])
     expect(page.locator("#link-details a")).to_have_count(0)
+
+
+def test_web_result_card_switches_language_and_sends_context(open_page, monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from app import api
+    from app.detector.llm import Assessor
+
+    monkeypatch.setattr(api, "configured_assessor", lambda: Assessor(None))
+    monkeypatch.setenv("GUARDIAN_DB_PATH", str(tmp_path / "guardians.sqlite3"))
+    page, expect = open_page()
+    received = []
+
+    with TestClient(api.app) as client:
+        def check(route):
+            received.append(route.request.post_data_json)
+            route.fulfill(json=client.post("/check", json=received[-1]).json())
+
+        page.route("**/check", check)
+        page.locator("#message").fill("Revisa este mensaje: Paga la factura de inmediato.")
+        page.get_by_role("button", name="Check message").click()
+        expect(page.locator("#result")).to_have_attribute("lang", "es")
+        expect(page.locator("#verdict")).to_have_text("Sospechoso")
+        expect(page.locator("#clues")).to_contain_text("Paga la factura")
+        expect(page.locator("#clues")).to_contain_text("Estas palabras te piden que envíes dinero.")
+        expect(page.locator("#next-steps")).to_contain_text("Comprueba lo que dice el mensaje")
+
+        page.locator("#message").fill("Please reply in French: Pay the invoice immediately.")
+        page.get_by_role("button", name="Check message").click()
+        expect(page.locator("#result")).to_have_attribute("lang", "fr")
+        expect(page.locator("#verdict")).to_have_text("Suspect")
+        expect(page.locator("#next-steps")).to_contain_text("Vérifiez ce que dit le message")
+        assert received[-1]["conversation_language"] == "es"

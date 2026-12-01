@@ -12,6 +12,7 @@ import httpx
 import tldextract
 
 from app.detector.contract import Evidence
+from app.detector.language import translate
 from app.detector.rules import SHORTENERS, message_urls, with_url_scheme
 
 logger = logging.getLogger(__name__)
@@ -185,22 +186,31 @@ class LinkInspector:
             logger.warning("Safe Browsing check unavailable (%s).", type(error).__name__)
             return None
 
-    async def inspect(self, message: str) -> list[tuple[Evidence, float]]:
+    async def inspect(self, message: str, language: str = "en") -> list[tuple[Evidence, float]]:
         eligible = {}
+        display_hosts = {}
         evidence = []
         for raw in dict.fromkeys(message_urls(message)):
             try:
-                url = eligible_url(with_url_scheme(raw))
+                address = with_url_scheme(raw)
+                url = eligible_url(address)
             except (ValueError, httpx.InvalidURL, IndexError):
                 continue
-            eligible[url] = None
+            host = url.raw_host.decode("ascii")
+            written_host = address.split("/", 3)[2].split(":", 1)[0]
+            eligible[url] = written_host
+            display_hosts.setdefault(host, written_host)
         traces = await asyncio.gather(*(self.trace(url) for url in eligible))
         domains = {}
+        display_domains = {}
         for original, (hops, complete) in zip(eligible, traces, strict=True):
             host = (hops[-1] if complete else original).raw_host.decode("ascii")
             suffix = SUFFIXES(host)
             if hops and suffix.top_domain_under_public_suffix:
-                domains[suffix.top_domain_under_public_suffix] = suffix.suffix
+                domain = suffix.top_domain_under_public_suffix
+                domains[domain] = suffix.suffix
+                written_labels = display_hosts.get(host, host).rstrip(".").split(".")
+                display_domains.setdefault(domain, ".".join(written_labels[-(domain.count(".") + 1):]))
         # The original link and each eligible redirect can be checked for reputation.
         urls = list(dict.fromkeys(str(url) for hops, _ in traces for url in hops))
         flagged, *ages = await asyncio.gather(
@@ -210,34 +220,51 @@ class LinkInspector:
             if not complete:
                 continue
             first = original.raw_host.decode("ascii")
-            last = hops[-1].raw_host.decode("ascii")
+            last_host = hops[-1].raw_host.decode("ascii")
+            last = display_hosts.get(last_host, last_host)
             if len(hops) > 1:
-                label = "Short link" if first in SHORTENERS else "Link"
-                detail = f"{label} from {first} goes to {last}."
+                template = "Short link from {first} goes to {last}." if first in SHORTENERS else (
+                    "Link from {first} goes to {last}."
+                )
+                detail = translate(language, template, first=eligible[original], last=last)
             else:
-                detail = f"Link goes to {last}."
+                detail = translate(language, "Link goes to {last}.", last=last)
             evidence.append((Evidence(check="link_destination", detail=detail), 0.0))
         for domain, age in zip(domains, ages, strict=True):
             if age is not None:
                 if age >= 365:
-                    years = age // 365
-                    age_text = f"over {years} {'year' if years == 1 else 'years'} ago"
+                    count = age // 365
+                    template = "{domain} was registered over 1 year ago." if count == 1 else (
+                        "{domain} was registered over {age} years ago."
+                    )
                 else:
-                    age_text = "today" if age == 0 else f"{age} {'day' if age == 1 else 'days'} ago"
+                    count = age
+                    template = {
+                        0: "{domain} was registered today.",
+                        1: "{domain} was registered 1 day ago.",
+                    }.get(age, "{domain} was registered {age} days ago.")
                 evidence.append((
-                    Evidence(check="domain_age", detail=f"{domain} was registered {age_text}."),
+                    Evidence(check="domain_age", detail=translate(
+                        language, template, domain=display_domains[domain], age=count,
+                    )),
                     0.45 if age < 30 else 0.0,
                 ))
         if flagged is not None:
             hosts = {url: httpx.URL(url).raw_host.decode("ascii") for url in urls}
             flagged_hosts = {hosts[url] for url in flagged if url in hosts}
             for host in sorted(set(hosts.values())):
+                written_host = display_hosts.get(host, host)
                 if host in flagged_hosts:
                     evidence.append((Evidence(
-                        check="flagged_url", detail=f"Google Safe Browsing flagged a link to {host}.",
+                        check="flagged_url", detail=translate(
+                            language, "Google Safe Browsing flagged a link to {host}.", host=written_host,
+                        ),
                     ), 0.85))
                 else:
                     evidence.append((Evidence(
-                        check="safe_browsing_clear", detail=f"Google Safe Browsing found no known threats for the checked links to {host}.",
+                        check="safe_browsing_clear", detail=translate(
+                            language, "Google Safe Browsing found no known threats for the checked links to {host}.",
+                            host=written_host,
+                        ),
                     ), 0.0))
         return evidence

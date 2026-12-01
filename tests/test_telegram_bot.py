@@ -519,3 +519,33 @@ def test_typing_is_sent_before_detection_and_without_message_text(telegram):
 
     provider.side_effect = assess
     assert "Likely safe" in deliver(client, text="Private message.")
+
+
+def test_telegram_switches_languages_and_remembers_context_per_chat(telegram):
+    client, _ = telegram
+    spanish = deliver_reply(client, text="¿Me puedes decir si este mensaje parece seguro?")
+    french = deliver_reply(client, text="Cette annonce semble vraiment étrange.")
+    unclear = deliver_reply(client, text="1234")
+    other_chat = deliver_reply(client, chat_id=CHAT_ID + 1, text="1234")
+
+    assert "Probablemente seguro" in spanish["text"]
+    assert "Probablement sûr" in french["text"]
+    assert "Probablement sûr" in unclear["text"]
+    assert "Likely safe" in other_chat["text"]
+
+
+def test_localized_telegram_buttons_keep_the_original_result_language(telegram):
+    client, _ = telegram
+    message = "Pay the invoice immediately."
+    web_result = client.post("/check", json={"message": message, "reply_language": "es"}).json()
+    spanish = deliver_reply(client, text=f"Please reply in Spanish: {message}")
+    assert "Mensaje sospechoso" in spanish["text"]
+    assert "<code>Pay the invoice</code>" in spanish["text"]
+    assert web_result["tactics"][0]["why"] in spanish["text"]
+
+    deliver_reply(client, text="Thank you for checking that message.")
+    steps = press_button(client, spanish, "Qué hacer")
+    assert "\n\nQué hacer\n" in steps["text"]
+    assert all(step in steps["text"] for step in web_result["next_steps"])
+    aftermath = press_button(client, steps, "Ya hice clic o pagué")
+    assert all(step in aftermath["text"] for step in web_result["aftermath"])

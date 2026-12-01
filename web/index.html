@@ -135,28 +135,28 @@
             <p id="preview"></p>
           </div>
           <div class="result-section" id="explanations" hidden>
-            <h3>What we noticed</h3>
+            <h3 id="clues-heading">What we noticed</h3>
             <ul id="clues" role="list"></ul>
           </div>
           <div class="result-section" id="link-checks" hidden>
-            <h3>Link checks</h3>
+            <h3 id="links-heading">Link checks</h3>
             <ul id="link-details"></ul>
           </div>
           <details class="result-steps" id="advice">
-            <summary>What to do</summary>
+            <summary id="advice-heading">What to do</summary>
             <ol id="next-steps"></ol>
           </details>
           <details class="result-steps" id="recovery">
-            <summary>I already clicked or paid</summary>
+            <summary id="recovery-heading">I already clicked or paid</summary>
             <ol id="aftermath"></ol>
           </details>
           <div class="share">
             <button type="button" class="secondary-button" id="copy-result">
-              <span class="line-icon copy-icon" aria-hidden="true"></span> Copy to share
+              <span class="line-icon copy-icon" aria-hidden="true"></span> <span id="copy-label">Copy to share</span>
             </button>
             <p class="muted" id="copy-status" role="status"></p>
             <div id="copy-fallback" hidden>
-              <label for="share-text">Select and copy this summary</label>
+              <label id="share-label" for="share-text">Select and copy this summary</label>
               <textarea id="share-text" rows="4" readonly></textarea>
             </div>
           </div>

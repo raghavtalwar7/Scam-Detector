@@ -17,7 +17,15 @@ from app.detector.llm import Assessor
 PUBLIC_IP = "93.184.216.34"
 
 
-def test_web_detector_expands_shortener_and_scores_age_and_reputation(monkeypatch, tmp_path):
+@pytest.mark.parametrize(("language", "destination", "age", "clear", "flagged"), [
+    ("en", "Short link from BiT.Ly goes to shop.postnl-pay.top.", "postnl-pay.top was registered 3 days ago.",
+     "no known threats", "Google Safe Browsing flagged"),
+    ("es", "El enlace acortado de BiT.Ly lleva a shop.postnl-pay.top.", "postnl-pay.top se registró hace 3 días.",
+     "no encontró amenazas conocidas", "Google Safe Browsing marcó"),
+])
+def test_web_detector_expands_shortener_and_scores_age_and_reputation(
+    monkeypatch, tmp_path, language, destination, age, clear, flagged,
+):
     started = datetime.now(UTC) - timedelta(days=3, hours=1)
     head = AsyncMock(side_effect=[(302, "https://shop.postnl-pay.top/parcel"), (200, None)])
     resolve = AsyncMock(return_value=PUBLIC_IP)
@@ -47,15 +55,15 @@ def test_web_detector_expands_shortener_and_scores_age_and_reputation(monkeypatc
     with TestClient(api.app) as client:
         for score, verdict in [(0.45, "suspicious"), (0.85, "likely_scam")]:
             head.side_effect = [(302, "https://shop.postnl-pay.top/parcel"), (200, None)]
-            response = client.post("/check", json={"message": "See https://bit.ly/parcel."})
+            response = client.post("/check", json={"message": "See https://BiT.Ly/parcel.", "reply_language": language})
             assert response.status_code == 200
             result = response.json()
             assert (result["score"], result["verdict"]) == (score, verdict)
             evidence = {item["check"]: item["detail"] for item in result["evidence"]}
-            assert evidence["link_destination"] == "Short link from bit.ly goes to shop.postnl-pay.top."
-            assert evidence["domain_age"] == "postnl-pay.top was registered 3 days ago."
-            assert "no known threats" in evidence["safe_browsing_clear"]
-    assert "Google Safe Browsing flagged" in evidence["flagged_url"]
+            assert evidence["link_destination"] == destination
+            assert evidence["domain_age"] == age
+            assert clear in evidence["safe_browsing_clear"]
+    assert flagged in evidence["flagged_url"]
     assert resolve.await_count == 4
     bootstrap.assert_awaited_once()
     assert registry.await_args.args[0] == "https://rdap.example/domain/postnl-pay.top"

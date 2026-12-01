@@ -12,6 +12,7 @@ from app.detector.contract import (
     Tactic,
     Verdict,
 )
+from app.detector.language import select_language, translate
 from app.detector.links import LinkInspector
 from app.detector.llm import Assessment, Assessor
 from app.detector.rules import (
@@ -47,48 +48,49 @@ class DetectionResult(CheckResponse):
     scam_type: ScamType = Field(exclude=True)
 
 
-def next_steps_for(verdict: Verdict) -> list[str]:
+def next_steps_for(verdict: Verdict, language: str = "en") -> list[str]:
     if verdict == "likely_safe":
-        return ["Check independently before sending money or sharing private information."]
-    return [
+        return [translate(language, "Check independently before sending money or sharing private information.")]
+    return [translate(language, step) for step in (
         "Pause before replying, opening links, paying, or sharing details.",
         "Check the claim using an official app or a number you already know.",
-    ]
+    )]
 
 
-def aftermath_for(scam_type: ScamType) -> list[str]:
-    return [
+def aftermath_for(scam_type: ScamType, language: str = "en") -> list[str]:
+    return [translate(language, step) for step in (
         AFTERMATH_FIRST[scam_type],
         "If you entered a password, change it using the official app or website.",
         "If you only opened the page, close it.",
-    ]
+    )]
 
 
 async def detect(
     payload: CheckRequest, assessor: Assessor, inspector: LinkInspector | None = None,
 ) -> DetectionResult:
+    language, message = select_language(payload.message, payload.reply_language, payload.conversation_language)
     if inspector is None:
-        assessment, llm_status = await assessor.assess(payload.message)
-        return merge(payload.message, assessment, payload.sender, llm_status=llm_status)
+        assessment, llm_status = await assessor.assess(message)
+        return merge(message, assessment, payload.sender, llm_status=llm_status, language=language)
     (assessment, llm_status), links = await asyncio.gather(
-        assessor.assess(payload.message), inspector.inspect(payload.message),
+        assessor.assess(message), inspector.inspect(message, language),
     )
-    return merge(payload.message, assessment, payload.sender, llm_status=llm_status, links=links)
+    return merge(message, assessment, payload.sender, llm_status=llm_status, links=links, language=language)
 
 
 def merge(
     message: str, assessment: Assessment | None, sender: str | None = None, *, llm_status: LLMStatus,
-    links: Sequence[tuple[Evidence, float]] = (),
+    links: Sequence[tuple[Evidence, float]] = (), language: str = "en",
 ) -> DetectionResult:
-    findings = text_findings(message) + url_findings(message)
+    findings = text_findings(message, language) + url_findings(message, language)
     # These patterns can corroborate an LLM warning without lowering the fallback threshold.
-    corroboration = corroborating_findings(message) if assessment and assessment.verdict == "suspicious" else []
+    corroboration = corroborating_findings(message, language) if assessment and assessment.verdict == "suspicious" else []
     findings += corroboration
     evidence = {
         (weight, finding.check, finding.detail): finding for finding, weight, _ in findings
     }
     evidence.update({(weight, finding.check, finding.detail): finding for finding, weight in links})
-    if sender_signal := sender_finding(sender):
+    if sender_signal := sender_finding(sender, language):
         finding, weight = sender_signal
         evidence[weight, finding.check, finding.detail] = finding
     strong_checks = {check for weight, check, _ in evidence if weight >= STRONG_SIGNAL_WEIGHT}
@@ -114,13 +116,14 @@ def merge(
             ):
                 continue
             tactics[span.name, quote] = Tactic(
-                name=span.name, quote=quote, why=EXPLANATIONS[span.name],
+                name=span.name, quote=quote, why=translate(language, EXPLANATIONS[span.name]),
             )
 
     scam_type = assessment.scam_type if assessment else "unknown"
     if scam_type == "unknown" and PARCEL.search(message):
         scam_type = "parcel"
     return DetectionResult(
+        language=language,
         verdict=verdict,
         score=score,
         analysis_source="llm" if assessment else "rules_only",
@@ -128,6 +131,6 @@ def merge(
         scam_type=scam_type,
         tactics=sorted(tactics.values(), key=lambda tactic: (message.index(tactic.quote), tactic.name)),
         evidence=[evidence[key] for key in sorted(evidence, key=lambda key: (-key[0], key[1], key[2]))],
-        next_steps=next_steps_for(verdict),
-        aftermath=aftermath_for(scam_type),
+        next_steps=next_steps_for(verdict, language),
+        aftermath=aftermath_for(scam_type, language),
     )

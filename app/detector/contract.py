@@ -18,6 +18,8 @@ ScamType = Literal["parcel", "bank", "family", "job", "crypto", "unknown"]
 class CheckRequest(BaseModel):
     message: str = Field(max_length=8000)
     sender: str | None = Field(default=None, max_length=256)
+    reply_language: str | None = Field(default=None, max_length=32)
+    conversation_language: str | None = Field(default=None, max_length=32)
 
     @field_validator("message")
     @classmethod
@@ -46,6 +48,7 @@ class Evidence(BaseModel):
 
 
 class CheckResponse(BaseModel):
+    language: str = "en"
     verdict: Verdict
     score: float = Field(ge=0, le=1)
     analysis_source: Literal["llm", "rules_only"]
