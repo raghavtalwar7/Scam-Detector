@@ -1,7 +1,7 @@
 const verdicts = {
-  likely_scam: "Likely a scam",
-  suspicious: "Suspicious",
-  likely_safe: "Likely safe",
+  likely_scam: { label: "Likely a scam", icon: "×" },
+  suspicious: { label: "Suspicious", icon: "!" },
+  likely_safe: { label: "Likely safe", icon: "✓" },
 };
 const labels = {
   impersonation: "Uses a trusted name",
@@ -26,13 +26,45 @@ const rulesOnlyReasons = {
 
 const byId = (id) => document.getElementById(id);
 const form = byId("check-form");
+const messageField = byId("message");
+const senderField = byId("sender");
 const result = byId("result");
 const statusMessage = byId("status");
+const checkButton = form.querySelector('button[type="submit"]');
+const themeButton = byId("theme-toggle");
+const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
+const themeKey = "second-look-theme";
+let themePreference;
+
+try {
+  const savedTheme = localStorage.getItem(themeKey);
+  if (savedTheme === "light" || savedTheme === "dark") themePreference = savedTheme;
+} catch {
+  // The theme still works for this page when browser storage is unavailable.
+}
+
+function applyTheme() {
+  const theme = themePreference ?? (systemTheme.matches ? "dark" : "light");
+  document.documentElement.dataset.theme = theme;
+  byId("theme-label").textContent = theme === "dark" ? "Light mode" : "Dark mode";
+}
+
+themeButton.addEventListener("click", () => {
+  themePreference = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  applyTheme();
+  try {
+    localStorage.setItem(themeKey, themePreference);
+  } catch {
+    // The current page already has the chosen theme.
+  }
+});
+systemTheme.addEventListener("change", applyTheme);
+applyTheme();
+themeButton.hidden = false;
 
 function highlight(message, tactics) {
   const ranges = [];
   for (const { quote } of tactics) {
-    if (!quote) continue;
     let start = message.indexOf(quote);
     while (start !== -1) {
       ranges.push([start, start + quote.length]);
@@ -62,6 +94,33 @@ function highlight(message, tactics) {
   preview.append(message.slice(position));
 }
 
+function renderClues(tactics, evidence) {
+  const items = tactics.map(({ name, quote, why }) => {
+    const item = document.createElement("li");
+    const tag = document.createElement("span");
+    tag.className = "clue-tag";
+    tag.textContent = labels[name];
+    const phrase = document.createElement("span");
+    phrase.className = "clue-quote";
+    phrase.textContent = "“" + quote + "”";
+    const detail = document.createElement("p");
+    detail.className = "clue-detail";
+    detail.textContent = why;
+    item.append(tag, " ", phrase, detail);
+    return item;
+  });
+  const explanations = new Set(tactics.map(({ why }) => why));
+  for (const { detail } of evidence) {
+    if (explanations.has(detail)) continue;
+    const item = document.createElement("li");
+    item.textContent = detail;
+    items.push(item);
+  }
+  byId("clues").replaceChildren(...items);
+  byId("explanations").hidden = !items.length;
+  return items.length > 0;
+}
+
 function renderList(id, lines) {
   const items = lines.map((line) => {
     const item = document.createElement("li");
@@ -71,19 +130,73 @@ function renderList(id, lines) {
   byId(id).replaceChildren(...items);
 }
 
+function showResult(message, data) {
+  const heading = byId("verdict");
+  const { label, icon } = verdicts[data.verdict];
+  result.dataset.verdict = data.verdict;
+  heading.textContent = label;
+  byId("verdict-icon").textContent = icon;
+  const reason = rulesOnlyReasons[data.llm_status] ?? "";
+  byId("analysis-source").textContent = data.analysis_source === "llm"
+    ? "Checked with rules and AI."
+    : ("Checked with rules only. " + reason).trim();
+
+  const tactics = data.tactics.filter(({ quote }) => quote && message.includes(quote));
+  highlight(message, tactics);
+  const hasClues = renderClues(tactics, data.evidence);
+  byId("uncertain").hidden = hasClues || data.verdict !== "suspicious";
+  renderList("next-steps", data.next_steps);
+  renderList("aftermath", data.aftermath);
+  byId("recovery").open = data.verdict !== "likely_safe";
+  showStatus("");
+  result.hidden = false;
+  heading.focus();
+}
+
+function showStatus(text, isError = false) {
+  statusMessage.classList.toggle("is-error", isError);
+  statusMessage.textContent = text;
+}
+
+function showFieldError(field, text) {
+  field.setAttribute("aria-invalid", "true");
+  byId(field.id + "-error").textContent = text;
+  field.focus();
+}
+
+for (const field of [messageField, senderField]) {
+  field.addEventListener("input", () => {
+    if (field.hasAttribute("aria-invalid")) {
+      field.removeAttribute("aria-invalid");
+      byId(field.id + "-error").textContent = "";
+    }
+  });
+}
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const message = byId("message").value;
-  const sender = byId("sender").value;
+  if (checkButton.hasAttribute("aria-disabled")) return;
+
+  const message = messageField.value;
+  const sender = senderField.value;
   result.hidden = true;
-  if (!message.trim() || [...message].length > 8000 || [...sender].length > 256) {
-    statusMessage.textContent = "Enter a message up to 8,000 characters and a sender up to 256 characters.";
+  showStatus("");
+  if (!message.trim()) {
+    showFieldError(messageField, "Paste a message to check.");
+    return;
+  }
+  if ([...message].length > 8000) {
+    showFieldError(messageField, "Shorten the message to 8,000 characters or fewer.");
+    return;
+  }
+  if ([...sender].length > 256) {
+    showFieldError(senderField, "Shorten the sender to 256 characters or fewer.");
     return;
   }
 
-  const button = form.querySelector("button");
-  button.disabled = true;
-  statusMessage.textContent = "Checking your message…";
+  checkButton.setAttribute("aria-disabled", "true");
+  checkButton.textContent = "Checking…";
+  showStatus("Checking your message. If the free server is asleep, it may take about 30 seconds to wake up.");
   try {
     const response = await fetch("/check", {
       method: "POST",
@@ -91,31 +204,12 @@ form.addEventListener("submit", async (event) => {
       body: JSON.stringify({ message, sender }),
     });
     if (!response.ok) throw new Error("Check failed");
-    const data = await response.json();
-    const heading = byId("verdict");
-    heading.textContent = verdicts[data.verdict];
-    const reason = rulesOnlyReasons[data.llm_status] ?? "";
-    byId("analysis-source").textContent = data.analysis_source === "llm"
-      ? "Checked with rules and AI."
-      : `Checked with rules only. ${reason}`.trim();
-    highlight(message, data.tactics);
-    const clues = data.tactics.map(({ name, quote, why }) => labels[name] + " — “" + quote + "” " + why);
-    const explanations = new Set(data.tactics.map(({ why }) => why));
-    for (const { detail } of data.evidence) {
-      if (!explanations.has(detail)) clues.push(detail);
-    }
-    renderList("clues", clues);
-    byId("explanations").hidden = !clues.length;
-    byId("uncertain").hidden = clues.length > 0 || data.verdict !== "suspicious";
-    renderList("next-steps", data.next_steps);
-    renderList("aftermath", data.aftermath);
-    byId("recovery").open = data.verdict === "likely_scam" || data.verdict === "suspicious";
-    statusMessage.textContent = "";
-    result.hidden = false;
-    heading.focus();
+    showResult(message, await response.json());
   } catch {
-    statusMessage.textContent = "We couldn’t check this message. Please try again.";
+    showStatus("We couldn’t check this message. Please try again.", true);
   } finally {
-    button.disabled = false;
+    checkButton.removeAttribute("aria-disabled");
+    checkButton.textContent = "Check message";
   }
 });
+checkButton.disabled = false;
