@@ -12,7 +12,8 @@ from app.detector.contract import Verdict
 from app.guardians import Vote
 
 EMAIL_LOCAL = r"[\w.!#$%&'*+/=?^`{|}~%-]"
-EMAIL = re.compile(rf"(?<!{EMAIL_LOCAL}){EMAIL_LOCAL}+@[\w-]+(?:\.[\w-]+)+")
+QUOTED_EMAIL_LOCAL = r'"(?:[^"\\\r\n]|\\[^\r\n])*"'
+EMAIL = re.compile(rf"(?:{QUOTED_EMAIL_LOCAL}|(?<!{EMAIL_LOCAL}){EMAIL_LOCAL}+)@[\w-]+(?:\.[\w-]+)+")
 PHONE = re.compile(r"(?<!\d)\+?\(?\d(?:[\s()./\-–]*\d){6,}(?:[ \t]*(?:ext\.?|x|#)[ \t]*\d+)?", re.IGNORECASE)
 FEEDBACK_TTL = 600
 FEEDBACK_PROMPT = "Share this message anonymously to improve the checker?"

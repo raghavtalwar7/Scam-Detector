@@ -68,7 +68,12 @@ def test_web_reports_follow_the_verdict_and_dutch_input(client, monkeypatch):
 
 def test_web_vote_only_exports_explicitly_shared_and_scrubbed_text(client, tmp_path, caplog):
     vote = {"submission": uuid4().hex, "verdict": "suspicious", "vote": "wrong", "language": "nl"}
-    message = "Bel +31 (0)6 12 34 56 78 of (020) 123-4567. Mail privé+test@example.nl.\nBedankt."
+    message = (
+        "Bel +31 (0)6 12 34 56 78 of (020) 123-4567. Mail privé+test@example.nl, "
+        r'"john.smith"@example.com, "two words"@example.net of "a\"b"@example.org.'
+        "\nBedankt."
+    )
+    scrubbed = "Bel [phone] of [phone]. Mail [email], [email], [email] of [email].\nBedankt."
     for fields in ({"message": message}, {"message": message, "share": "true"}, {"share": True}):
         response = client.post("/feedback", json={**vote, **fields})
         assert response.status_code == 422
@@ -89,11 +94,13 @@ def test_web_vote_only_exports_explicitly_shared_and_scrubbed_text(client, tmp_p
         assert response.headers["cache-control"] == "no-store"
         assert response.json() == {"shared": True}
 
+    with closing(sqlite3.connect(db_path)) as db:
+        assert db.execute("SELECT message FROM shared_feedback").fetchall() == [(scrubbed,)]
     export = tmp_path / "feedback-review.csv"
     export_feedback(db_path, export)
     with export.open(encoding="utf-8", newline="") as file:
         assert list(csv.DictReader(file)) == [{
-            "text": "Bel [phone] of [phone]. Mail [email].\nBedankt.",
+            "text": scrubbed,
             "label": "needs_review", "type": "unknown", "source": "user-feedback",
             "verdict": "suspicious", "vote": "wrong", "language": "nl",
         }]
