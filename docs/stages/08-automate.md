@@ -61,18 +61,21 @@ maintainer can use **Run workflow** on the default branch to retry that week.
 ### What can reach a PR
 
 Codex receives the aggregate report on a job with read-only GitHub access
-and sandboxed shell commands. Its patch may edit up to 80 lines of
-`app/detector/rules.py`, `app/detector/merge.py`, or `app/detector/llm.py`.
-The sandbox restricts shell writes to `app/detector/` and disables shell
-network access. The repo's weekly eval runs rules-only, so prompt-only
+and sandboxed shell commands. Its patch must change
+`app/detector/rules.py`, `app/detector/merge.py`, or `app/detector/llm.py` and
+add or update `tests/weekly_detector/test_regression.py`. The two parts
+share an 80-line change limit. The sandbox allows shell writes to
+`app/detector/` and `tests/weekly_detector/` and disables shell network access. The repo's weekly eval runs rules-only, so prompt-only
 changes cannot clear verification. Hybrid and production performance need
 human review.
 
-A fresh runner checks patch scope, runs Ruff and pytest, and repeats the
+A fresh runner checks patch scope, runs Ruff, runs the dedicated test file and
+the full pytest suite, and repeats the
 100-row rules-only eval before and after the patch. Each regressed metric
 must improve and neither strict metric may decline. An empty proposal,
 out-of-scope edit, or failed check yields no PR. The publishing job applies
-the same patch on a clean runner and opens at most one draft PR per week.
+the same patch on a clean runner, appends the week's evidence row, and opens
+at most one draft PR per week.
 If publication stops after pushing, retry the failed publishing job to
 reuse the matching branch and verified patch. A maintainer reviews the PR
 and decides whether to merge it.
