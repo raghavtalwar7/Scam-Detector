@@ -24,11 +24,11 @@ Ties follow CSV order.
 
 | Group | Samples | Suspicious | Precision | Recall | F1 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Overall | 459 | 96 | 98.30% | 69.20% | 81.22% |
+| Overall | 459 | 99 | 98.27% | 68.00% | 80.38% |
 | Type · `bank` | 91 | 19 | 96.61% | 80.28% | 87.69% |
-| Type · `crypto` | 16 | 3 | 100.00% | 81.25% | 89.66% |
-| Type · `family` | 32 | 9 | 100.00% | 59.26% | 74.42% |
-| Type · `investment` | 16 | 4 | 100.00% | 75.00% | 85.71% |
+| Type · `crypto` | 16 | 4 | 100.00% | 75.00% | 85.71% |
+| Type · `family` | 32 | 10 | 100.00% | 55.56% | 71.43% |
+| Type · `investment` | 16 | 5 | 100.00% | 68.75% | 81.48% |
 | Type · `job` | 17 | 6 | 100.00% | 64.71% | 78.57% |
 | Type · `parcel` | 62 | 14 | 100.00% | 64.29% | 78.26% |
 | Type · `unknown` | 206 | 26 | 100.00% | 60.66% | 75.51% |
@@ -36,7 +36,7 @@ Ties follow CSV order.
 | Source · `public:imc25-smishing` | 55 | 23 | 100.00% | 52.73% | 69.05% |
 | Source · `public:mendeley-sms-phishing` | 95 | 2 | 100.00% | 90.00% | 94.74% |
 | Source · `public:zenodo-nazario` | 75 | 24 | 100.00% | 65.33% | 79.03% |
-| Source · `synthetic` | 159 | 44 | 96.25% | 77.00% | 85.56% |
+| Source · `synthetic` | 159 | 47 | 96.10% | 74.00% | 83.62% |
 
 #### Legitimate-only groups
 
@@ -49,11 +49,11 @@ Ties follow CSV order.
 
 | Group | Samples | Suspicious | Precision | Recall | F1 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Overall | 459 | 96 | 89.71% | 97.60% | 93.49% |
+| Overall | 459 | 99 | 89.71% | 97.60% | 93.49% |
 | Type · `bank` | 91 | 19 | 89.74% | 98.59% | 93.96% |
-| Type · `crypto` | 16 | 3 | 100.00% | 100.00% | 100.00% |
-| Type · `family` | 32 | 9 | 100.00% | 92.59% | 96.15% |
-| Type · `investment` | 16 | 4 | 100.00% | 100.00% | 100.00% |
+| Type · `crypto` | 16 | 4 | 100.00% | 100.00% | 100.00% |
+| Type · `family` | 32 | 10 | 100.00% | 92.59% | 96.15% |
+| Type · `investment` | 16 | 5 | 100.00% | 100.00% | 100.00% |
 | Type · `job` | 17 | 6 | 100.00% | 100.00% | 100.00% |
 | Type · `parcel` | 62 | 14 | 97.56% | 95.24% | 96.39% |
 | Type · `unknown` | 206 | 26 | 95.24% | 98.36% | 96.77% |
@@ -61,7 +61,7 @@ Ties follow CSV order.
 | Source · `public:imc25-smishing` | 55 | 23 | 100.00% | 94.55% | 97.20% |
 | Source · `public:mendeley-sms-phishing` | 95 | 2 | 100.00% | 100.00% | 100.00% |
 | Source · `public:zenodo-nazario` | 75 | 24 | 100.00% | 97.33% | 98.65% |
-| Source · `synthetic` | 159 | 44 | 79.84% | 99.00% | 88.39% |
+| Source · `synthetic` | 159 | 47 | 79.84% | 99.00% | 88.39% |
 
 #### Legitimate-only groups
 
@@ -74,7 +74,7 @@ Ties follow CSV order.
 
 | Expected label | likely_scam | suspicious | likely_safe |
 | --- | ---: | ---: | ---: |
-| scam | 173 | 71 | 6 |
+| scam | 170 | 74 | 6 |
 | legitimate | 3 | 25 | 181 |
 
 ### Worst false positives

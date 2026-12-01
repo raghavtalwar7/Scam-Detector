@@ -77,24 +77,30 @@ SECRET_REQUEST = re.compile(
     r"|(?P<card>(?:bank |credit |debit )?card (?:details|number)|(?:numbers?|codes?) on the (?:gift )?cards?))\b",
     re.IGNORECASE,
 )
+ADVANCE_FEE = re.compile(
+    r"\b(?:upfront|advance|recovery|release|withdrawal|activation|compliance|allocation) "
+    r"(?:tax(?: payment)?|fees?|charges?|deposits?|payments?)\b",
+    re.IGNORECASE,
+)
 PAYMENT_ACTION = re.compile(
     DIRECT_REQUEST
     + r"(?:pay|send|wire|transfer|move|deposit|cover)\s+(?:(?:[\w'’-]+) ){0,5}?"
     r"(?:money|cash|coins?|funds|fees?|charges?|deposits?|invoices?|payments?|balances?|"
-    r"[€£$]\s*\d+(?:[.,]\d{1,2})?)(?!\w)",
+    r"[€£$]\s*\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?(?![.,]\d)"
+    rf"(?:\s+(?:(?:as|for|toward|to cover)\s+)?(?:(?:the|an?|your)\s+)?{ADVANCE_FEE.pattern})?)(?!\w)",
     re.IGNORECASE,
 )
 DIVERTED_PAYMENT = re.compile(
-    r"\b(?:new|different|private|personal|(?:friend|organiser|organizer)['’]s) "
-    r"(?:accounts?|payees?|recipients?|wallets?|address(?:es)?|names?)\b"
-    r"|\b(?:account|address)(?: (?:i|we)(?:['’]ll| will) (?:send|text|message)"
-    r"| (?:in this chat|our support (?:team|message) provides))\b"
-    r"|\b(?:different payee|(?:fee|payment) in gift cards)\b",
+    r"\s+(?:directly\s+)?(?:to|into)\s+(?:(?:the|this|these|that|my|our|your|an?)\s+)?"
+    r"(?P<destination>(?:new|different|private|personal|(?:friend|organiser|organizer)['’]s)\s+"
+    r"(?:accounts?|payees?|recipients?|(?:crypto )?(?:wallets?|address(?:es)?)|names?)"
+    r"|(?:account|address)(?: (?:i|we)(?:['’]ll| will) (?:send|text|message)"
+    r"| (?:in this chat|our support (?:team|message) provides)))\b"
+    r"|\s+(?P<gift_cards>in gift cards)\b",
     re.IGNORECASE,
 )
-ADVANCE_FEE = re.compile(
-    r"\b(?:upfront|advance|recovery|release|withdrawal|activation|compliance|allocation) "
-    r"(?:tax(?: payment)?|fees?|charges?|deposits?|payments?)\b",
+OFFER_LINK = re.compile(
+    DIRECT_REQUEST + rf"(?:join|connect to|sign up|register|invest)\b[^.!?;\n]{{0,80}}?{URL.pattern}",
     re.IGNORECASE,
 )
 GUARANTEED_RETURN = re.compile(
@@ -169,22 +175,25 @@ def corroborating_findings(message: str) -> list[Finding]:
                 Evidence(check="secret_handoff", detail=why), STRONG_SIGNAL_WEIGHT,
                 Tactic(name="sensitive_information_request", quote=match[0], why=why),
             ))
-    payments = [match[0] for match in affirmative_matches(PAYMENT_ACTION, text_parts)]
-    destination = next((match for text in text_parts if (match := DIVERTED_PAYMENT.search(text))), None)
-    if payments and destination and (family or financial):
+    payments = list(affirmative_matches(PAYMENT_ACTION, text_parts))
+    # A destination must follow the matching payment amount or object.
+    destination = next((
+        route for payment in payments if (route := DIVERTED_PAYMENT.match(payment.string, payment.end()))
+    ), None)
+    if destination and (family or financial):
         why = "The sender asks you to pay using new or unusual payment details."
         findings.append((
             Evidence(check="diverted_payment", detail=why), STRONG_SIGNAL_WEIGHT,
-            Tactic(name="channel_switch", quote=destination[0], why=why),
+            Tactic(name="channel_switch", quote=destination["destination"] or destination["gift_cards"], why=why),
         ))
-    advance_payment = next((payment for payment in payments if ADVANCE_FEE.search(payment)), None)
+    advance_payment = next((payment[0] for payment in payments if ADVANCE_FEE.search(payment[0])), None)
     if advance_payment and financial:
         why = "The sender asks you to pay a fee to get money or take up an investment offer."
         findings.append((
             Evidence(check="advance_fee", detail=why), STRONG_SIGNAL_WEIGHT,
             Tactic(name="payment_request", quote=advance_payment, why=why),
         ))
-    if financial and (payments or len(text_parts) > 1 or SUPPLIED_ROUTE.search(message)):
+    if financial and (payments or next(affirmative_matches(OFFER_LINK, [message]), None)):
         promise = next(affirmative_matches(GUARANTEED_RETURN, text_parts), None)
         if promise:
             why = "The sender promises certain profits and gives you a way to take up the offer."

@@ -6,7 +6,7 @@ Second Look checks messages for signs of a scam, explains what it found, and sug
 
 ## Results
 
-In a 460-message test, Second Look warned about 244 of 250 scams (97.6%) and marked 173 as "likely scam" (69.2%). It gave 3 "likely scam" false alarms among 210 legitimate messages. Another 25 legitimate messages received a "suspicious" warning.
+In a 460-message test, Second Look warned about 244 of 250 scams (97.6%) and marked 170 as "likely scam" (68.0%). It gave 3 "likely scam" false alarms among 210 legitimate messages. Another 25 legitimate messages received a "suspicious" warning.
 
 - **Public datasets (300 messages).** Warned about 145 of 150 scams (96.7%) and gave no "likely scam" false alarms among 150 legitimate messages.
 - **Synthetic test messages (160 messages).** Warned about 99 of 100 scams (99.0%) and gave 3 "likely scam" false alarms among 60 legitimate examples.
