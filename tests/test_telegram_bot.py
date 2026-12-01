@@ -9,7 +9,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api, bot
+from app import api, bot, vision
 from app.detector.llm import Assessor, RawAssessment
 from app.guardians import GuardianStore
 
@@ -94,12 +94,12 @@ def test_reply_lists_at_most_three_distinct_tactics(telegram):
     assert signs == ["• Claims to be someone you trust", "• Promises a reward", "• Tries to win your trust"]
 
 
-@pytest.mark.parametrize("message", [{"photo": [{"file_id": "fake"}]}, {"text": "/start"}])
+@pytest.mark.parametrize("message", [{"sticker": {"file_id": "fake"}}, {"text": "/start"}])
 def test_non_text_and_start_explain_how_to_send_text(telegram, message):
     client, provider = telegram
     reply = deliver(client, **message)
     assert "Forward a text message or paste" in reply
-    assert "If an AI check is set up, it sees the text." in reply
+    assert "An AI service may receive your image or message text." in reply
     provider.assert_not_awaited()
 
 
@@ -295,3 +295,60 @@ def test_failed_rules_only_alert_keeps_user_reply_and_does_not_log_api_details(t
     assert "(parcel delivery)" in json.loads(bot.urlopen.call_args.args[0].data)["text"]
     assert "Telegram guardian alert could not be sent." in caplog.text
     assert "test-bot-token" not in caplog.text
+
+
+def test_forwarded_photo_is_downloaded_and_checked(telegram, monkeypatch):
+    client, provider = telegram
+    image = b"\xff\xd8\xfftest image"
+    message = "Private screenshot text. Go to https://paypa1.com/."
+    fetch = bot.urlopen
+    fetch.side_effect = [
+        BytesIO(b'{"ok":true,"result":{"file_path":"photos/file_1.jpg"}}'),
+        BytesIO(image),
+    ]
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-gemini")
+    transcribe = AsyncMock(return_value=message)
+    monkeypatch.setattr(vision, "gemini_transcription", transcribe)
+
+    reply = deliver(
+        client,
+        photo=[{"file_id": "thumb", "width": 90, "height": 90}, {"file_id": "full", "width": 400, "height": 600}],
+        forward_origin={"type": "hidden_user"},
+        caption="Caption should not replace the extracted text",
+    )
+    assert reply.startswith("Likely a scam\n")
+    assert message not in reply
+    assert json.loads(fetch.call_args_list[0].args[0].data) == {"file_id": "full"}
+    assert fetch.call_args_list[1].args[0] == "https://api.telegram.org/file/bottest-bot-token/photos/file_1.jpg"
+    transcribe.assert_awaited_once()
+    provider.assert_awaited_once_with(message)
+
+
+@pytest.mark.parametrize("size_known", [False, True])
+def test_oversize_photo_is_rejected_before_detection(telegram, monkeypatch, size_known):
+    client, provider = telegram
+    read = AsyncMock()
+    monkeypatch.setattr(vision.ScreenshotReader, "read", read)
+    fetch = bot.urlopen
+    photo = {"file_id": "full"}
+    if size_known:
+        photo["file_size"] = vision.MAX_IMAGE_BYTES + 1
+    else:
+        fetch.side_effect = [
+            BytesIO(b'{"ok":true,"result":{"file_path":"photos/file_1.jpg"}}'),
+            BytesIO(b"x" * (vision.MAX_IMAGE_BYTES + 10)),
+        ]
+    assert "up to 2 MB" in deliver(client, photo=[photo])
+    assert fetch.call_count == (0 if size_known else 2)
+    read.assert_not_awaited()
+    provider.assert_not_awaited()
+
+
+def test_unavailable_photo_returns_safe_error(telegram):
+    client, provider = telegram
+    bot.urlopen.side_effect = [BytesIO(b'{"ok":false,"description":"private Telegram detail"}')]
+    reply = deliver(client, photo=[{"file_id": "missing"}])
+    assert "Couldn't get the photo from Telegram" in reply
+    assert "private Telegram detail" not in reply
+    provider.assert_not_awaited()

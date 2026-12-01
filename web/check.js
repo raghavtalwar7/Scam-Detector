@@ -164,7 +164,9 @@ function showFieldError(field, text) {
   field.focus();
 }
 
-for (const field of [messageField, senderField]) {
+const screenshotField = byId("screenshot");
+
+for (const field of [messageField, senderField, screenshotField]) {
   field.addEventListener("input", () => {
     if (field.hasAttribute("aria-invalid")) {
       field.removeAttribute("aria-invalid");
@@ -179,32 +181,49 @@ form.addEventListener("submit", async (event) => {
 
   const message = messageField.value;
   const sender = senderField.value;
+  const screenshot = screenshotField.files[0];
   result.hidden = true;
+  byId("preview").replaceChildren();
+  byId("clues").replaceChildren();
   showStatus("");
-  if (!message.trim()) {
+  if (screenshot && screenshot.size > 2 * 1024 * 1024) {
+    showFieldError(screenshotField, "Choose an image up to 2 MB.");
+    return;
+  }
+  if (!screenshot && !message.trim()) {
     showFieldError(messageField, "Paste a message to check.");
     return;
   }
-  if ([...message].length > 8000) {
+  if (!screenshot && [...message].length > 8000) {
     showFieldError(messageField, "Shorten the message to 8,000 characters or fewer.");
     return;
   }
-  if ([...sender].length > 256) {
+  if (!screenshot && [...sender].length > 256) {
     showFieldError(senderField, "Shorten the sender to 256 characters or fewer.");
     return;
   }
 
   checkButton.setAttribute("aria-disabled", "true");
   checkButton.textContent = "Checking…";
-  showStatus("Checking your message. If the free server is asleep, it may take about 30 seconds to wake up.");
+  const action = screenshot ? "Reading your screenshot." : "Checking your message.";
+  showStatus(action + " If the free server is asleep, it may take about 30 seconds to wake up.");
   try {
-    const response = await fetch("/check", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message, sender }),
-    });
-    if (!response.ok) throw new Error("Check failed");
-    showResult(message, await response.json());
+    const response = screenshot
+      ? await fetch("/check/screenshot", { method: "POST", body: screenshot })
+      : await fetch("/check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message, sender }),
+        });
+    const data = await response.json();
+    if (!response.ok) {
+      if (screenshot && typeof data.detail === "string") {
+        showStatus(data.detail, true);
+        return;
+      }
+      throw new Error("Check failed");
+    }
+    showResult(screenshot ? data.message : message, data);
   } catch {
     showStatus("We couldn’t check this message. Please try again.", true);
   } finally {

@@ -24,7 +24,7 @@
   <main class="page-width">
     <div class="hero">
       <h1>Check a message for signs of a scam.</h1>
-      <p>Paste a text, email, or chat before you reply, click, or pay.</p>
+      <p>Paste a message or choose a screenshot before you reply, click, or pay.</p>
     </div>
 
     <div class="content-layout">
@@ -32,13 +32,18 @@
         <form class="check-card" id="check-form" method="post" action="/check" novalidate>
           <div class="field">
             <label for="message">Paste the message</label>
-            <textarea id="message" rows="4" autocomplete="off" spellcheck="false" aria-describedby="message-error" required></textarea>
+            <textarea id="message" rows="4" autocomplete="off" spellcheck="false" aria-describedby="message-error"></textarea>
             <p class="field-error" id="message-error" role="alert"></p>
           </div>
           <div class="field">
-            <label for="sender">Sender <span class="muted">(optional)</span></label>
+            <label for="sender">Sender <span class="muted">(optional, for pasted text)</span></label>
             <input id="sender" type="text" placeholder="Name, number, or email" autocomplete="off" spellcheck="false" aria-describedby="sender-error">
             <p class="field-error" id="sender-error" role="alert"></p>
+          </div>
+          <div class="field">
+            <label for="screenshot">Or choose a screenshot <span class="muted">(PNG, JPEG, or WebP, up to 2 MB)</span></label>
+            <input id="screenshot" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="screenshot-error">
+            <p class="field-error" id="screenshot-error" role="alert"></p>
           </div>
           <p class="form-note muted" id="privacy-note">
             Remove passwords and one-time codes before checking.
@@ -87,7 +92,7 @@
         </section>
         <section aria-labelledby="privacy">
           <h2 id="privacy" tabindex="-1">Privacy</h2>
-          <p>We leave message text out of our logs. Google Gemini, Groq, or both may receive the message text.</p>
+          <p>We leave message text out of our logs. Google Gemini, Groq, or both may receive the screenshot or message text.</p>
         </section>
       </aside>
     </div>

@@ -76,6 +76,8 @@ def test_keyboard_check_announces_wait_and_renders_exact_phrases(open_page):
     expect(page.get_by_label("Sender")).to_be_focused()
     page.keyboard.insert_text("Unknown")
     page.keyboard.press("Tab")
+    expect(page.get_by_label("Or choose a screenshot")).to_be_focused()
+    page.keyboard.press("Tab")
     expect(page.get_by_role("link", name="How your message is used")).to_be_focused()
     page.keyboard.press("Tab")
     button = page.get_by_role("button", name="Check message")
@@ -229,4 +231,24 @@ def test_contrast_and_text_resize(open_page, theme):
 
     page.locator("html").evaluate("root => root.style.fontSize = '225%'")
     expect(page.locator("body")).to_have_css("font-size", "36px")
+    assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+
+
+def test_screenshot_upload_uses_extracted_text_in_redesigned_result(open_page):
+    page, expect = open_page(viewport={"width": 320, "height": 700})
+    message = "Pay right now."
+    data = result("likely_scam", tactics=[
+        {"name": "urgency", "quote": "right now", "why": "It pressures you to act quickly."},
+    ])
+    data["message"] = message
+    page.route("**/check/screenshot", lambda route: route.fulfill(json=data))
+    page.get_by_label("Or choose a screenshot").set_input_files({
+        "name": "screenshot.png", "mimeType": "image/png", "buffer": b"mock screenshot",
+    })
+    with page.expect_request("**/check/screenshot") as upload:
+        page.get_by_role("button", name="Check message").click()
+    assert upload.value.post_data_buffer == b"mock screenshot"
+    expect(page.get_by_role("heading", name="Likely a scam")).to_be_focused()
+    expect(page.locator("#preview")).to_have_text(message)
+    expect(page.locator("#preview mark")).to_have_text("right now")
     assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
