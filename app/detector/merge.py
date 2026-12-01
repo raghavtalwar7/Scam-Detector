@@ -12,6 +12,7 @@ from app.detector.llm import Assessment, Assessor
 from app.detector.rules import (
     PARCEL,
     STRONG_SIGNAL_WEIGHT,
+    corroborating_findings,
     sender_finding,
     text_findings,
     url_findings,
@@ -50,6 +51,9 @@ def merge(
     message: str, assessment: Assessment | None, sender: str | None = None, *, llm_status: LLMStatus,
 ) -> DetectionResult:
     findings = text_findings(message) + url_findings(message)
+    # These patterns can corroborate an LLM warning without lowering the fallback threshold.
+    corroboration = corroborating_findings(message) if assessment and assessment.verdict == "suspicious" else []
+    findings += corroboration
     evidence = {
         (weight, finding.check, finding.detail): finding for finding, weight, _ in findings
     }
@@ -58,7 +62,7 @@ def merge(
         evidence[weight, finding.check, finding.detail] = finding
     strong_checks = {check for weight, check, _ in evidence if weight >= STRONG_SIGNAL_WEIGHT}
     rule_score = max((weight for weight, _, _ in evidence), default=0.0)
-    if len(strong_checks) >= 3:
+    if corroboration or len(strong_checks) >= 3:
         rule_score = max(rule_score, WEIGHTS["likely_scam"])
     score = max(rule_score, WEIGHTS[assessment.verdict]) if assessment else rule_score
     verdict: Verdict = "likely_safe"

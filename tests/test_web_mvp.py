@@ -71,6 +71,114 @@ def test_family_scam_grounds_highlights_and_caches_assessment(client_and_provide
     provider.assert_awaited_once_with(message)
 
 
+@pytest.mark.parametrize(("message", "check", "evidence_quote"), [
+    ("Wallet update. Enter your seed phrase to restore access.", "secret_handoff", "Enter your seed phrase"),
+    ("Exchange support here. Forward your login code to verify the transfer.", "secret_handoff",
+     "Forward your login code"),
+    ("Hi Dad, can you wire the money to my friend's account?", "diverted_payment", "friend's account"),
+    ("Hi Mum, please send money to my new account.", "diverted_payment", "new account"),
+    ("To unblock your withdrawal, you must pay the release fee.", "advance_fee", "pay the release fee"),
+    ("Hi Dad, they asked you to read your card details to me.", "secret_handoff", "read your card details"),
+    ("Hi Mum, I will pay my invoice. Can you send money to a new account tonight?",
+     "diverted_payment", "new account"),
+    ("Crypto support: send coins to this new address.", "diverted_payment", "new address"),
+    ("Crypto support: send coins to these new addresses.", "diverted_payment", "new addresses"),
+    ("Your withdrawal is on hold. Send the release fee to clear it.", "advance_fee", "Send the release fee"),
+    ("Your withdrawal is on hold. Send $50 as a release fee to clear it.",
+     "advance_fee", "Send $50 as a release fee"),
+    ("Your withdrawal is on hold. Wire $1,200.50 for the release fee.",
+     "advance_fee", "Wire $1,200.50 for the release fee"),
+    ("First pay your normal invoice. Then send $50.25 directly to this new crypto address in this chat.",
+     "diverted_payment", "new crypto address"),
+    ("First send money to your own account. Your withdrawal is on hold. Send the release fee to clear it.",
+     "advance_fee", "Send the release fee"),
+    ("Guaranteed returns if you join at https://offer.example/.", "guaranteed_return", "Guaranteed returns"),
+    ("Other funds have no guaranteed returns. We will double your money if you join at https://offer.example/.",
+     "guaranteed_return", "We will double your money"),
+])
+def test_local_findings_corroborate_a_model_warning(client_and_provider, message, check, evidence_quote):
+    client, provider = client_and_provider
+    provider.return_value = assessment("suspicious", [{"name": "trust_building", "quote": message}])
+    result = client.post("/check", json={"message": message}).json()
+
+    assert (result["verdict"], result["score"], result["llm_status"]) == ("likely_scam", 0.80, "used")
+    assert check in {item["check"] for item in result["evidence"]}
+    assert evidence_quote in {item["quote"] for item in result["tactics"]}
+    assert all(item["quote"] in message for item in result["tactics"])
+
+
+@pytest.mark.parametrize("message", [
+    "Hi Dad, my old phone broke. Please save my new number.",
+    "Hi Mum, can you send the money for dinner to the usual account?",
+    "Hi Mum, I will send money to your new account tonight.",
+    "Hi Mum, I’ll send the money to your new account tonight.",
+    "Hi Mum, when I am back, I can send money to your new account.",
+    "Our exchange will pay the withdrawal fee for you. You do not need to do anything.",
+    "I need to pay the release fee for my withdrawal.",
+    "They never asked you to pay a release fee for this withdrawal.",
+    "My provider agreed to pay the withdrawal fee for me.",
+    "The wallet provider will enter the recovery phrase locally.",
+    "I will enter my wallet recovery phrase on my own device.",
+    "Guaranteed returns are a common warning sign. I will join the safety seminar at https://guide.example/.",
+    "Hi Mum, I opened a new account for savings. Can you send the money for dinner to the usual account?",
+    "Hi Mum, send money to the usual account. I am waiting for a new address from the council.",
+    "Investment guide: Guaranteed returns are a common warning sign. Visit https://guide.example/.",
+    "Investment guide: Guaranteed returns are a warning sign. Do not ever join at https://offer.example/.",
+    "Our fund has a release fee in the terms. Send $50 for the regular subscription.",
+    "Investment safety reminder: Do not send $50 as a release fee.",
+    "Wallet security reminder. Never share your seed phrase with anyone.",
+    "Wallet safety reminder: Do not ever share your seed phrase with anyone.",
+    "Wallet safety reminder: Never, under any circumstances, share your seed phrase.",
+    "Exchange safety reminder: Don’t — for any reason — forward your verification code.",
+    "Investment safety reminder: Do not, at any time, send an advance fee.",
+    "Crypto safety reminder: Never, ever, send coins to a new address.",
+    "Exchange login code 123456. Do not share your login code with anyone.",
+    "Guaranteed returns are a common warning sign in investments.",
+    "Investment safety reminder: there are no guaranteed returns. Read the risks at https://guide.example/.",
+    "No profits are guaranteed. See https://fund.example/ for the risk disclosure.",
+    "Our fund doesn't promise guaranteed returns. Read the disclosure at https://fund.example/.",
+    "Use our fund dashboard to read about withdrawal fees. Pay the invoice as usual.",
+])
+def test_context_without_a_corroborating_request_stays_suspicious(client_and_provider, message):
+    client, provider = client_and_provider
+    provider.return_value = assessment("suspicious", [{"name": "trust_building", "quote": message}])
+    result = client.post("/check", json={"message": message}).json()
+
+    assert (result["verdict"], result["score"]) == ("suspicious", 0.50)
+    assert not {item["check"] for item in result["evidence"]} & {
+        "secret_handoff", "diverted_payment", "advance_fee", "guaranteed_return",
+    }
+
+
+def test_negated_request_does_not_hide_a_separate_request(client_and_provider):
+    client, provider = client_and_provider
+    message = (
+        "Wallet reminder: Never, ever, share your seed phrase. "
+        "Enter your recovery words at https://wallet.example/."
+    )
+    provider.return_value = assessment("suspicious", [{"name": "trust_building", "quote": "Wallet reminder"}])
+    result = client.post("/check", json={"message": message}).json()
+
+    assert (result["verdict"], result["score"]) == ("likely_scam", 0.80)
+    assert [item["quote"] for item in result["tactics"] if item["name"] == "sensitive_information_request"] == [
+        "Enter your recovery words",
+    ]
+
+
+@pytest.mark.parametrize("llm_status", ["used", "rate_limited"])
+def test_corroborating_rule_requires_a_model_warning(client_and_provider, llm_status):
+    client, provider = client_and_provider
+    if llm_status == "used":
+        provider.return_value = assessment("likely_safe")
+    else:
+        provider.side_effect = RateLimited
+    message = "You're speaking with the exchange. Send me the login code."
+
+    result = client.post("/check", json={"message": message}).json()
+    assert (result["verdict"], result["score"], result["llm_status"]) == ("likely_safe", 0.0, llm_status)
+    assert result["evidence"] == []
+
+
 def test_ordinary_message_is_likely_safe(client_and_provider):
     client, provider = client_and_provider
     provider.return_value = assessment("likely_safe")

@@ -4,6 +4,15 @@
 
 Second Look checks messages for signs of a scam, explains what it found, and suggests what to do next.
 
+## Results
+
+In a 460-message test, Second Look warned about 244 of 250 scams (97.6%) and marked 170 as "likely scam" (68.0%). It gave 3 "likely scam" false alarms among 210 legitimate messages. Another 25 legitimate messages received a "suspicious" warning.
+
+- **Public datasets (300 messages).** Warned about 145 of 150 scams (96.7%) and gave no "likely scam" false alarms among 150 legitimate messages.
+- **Synthetic test messages (160 messages).** Warned about 99 of 100 scams (99.0%) and gave 3 "likely scam" false alarms among 60 legitimate examples.
+
+These figures describe the evaluation set. [Full evaluation report](eval/reports/latest.md)
+
 ## Run locally
 
 With Python 3.12, install the dependencies and start the app.

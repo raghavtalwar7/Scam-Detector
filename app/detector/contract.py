@@ -40,6 +40,7 @@ class Evidence(BaseModel):
         "obscured_url", "phone_pattern", "sender_pattern",
         "payment_request", "urgency", "brand_impersonation", "suspicious_tld",
         "account_lure", "reward_lure",
+        "secret_handoff", "diverted_payment", "advance_fee", "guaranteed_return",
     ]
     detail: str
 

@@ -68,7 +68,7 @@ def test_metrics_and_report_with_mocked_detector(tmp_path):
     assert "| Type · `bank` | 3 | 1 | 33.33% | 100.00% | 50.00% |" in llm_broader
     assert "| Source · `synthetic` | 2 | 1 | 0.00% | 0.00% | 0.00% |" in llm_broader
     assert "| Type · `bank` | 3 | 1 | 50.00% | 100.00% | 66.67% |" in llm_report
-    assert "| Type · `parcel` | 1 | 0 | 0.00% | 0.00% | 0.00% |" in report
+    assert "| Type · `parcel` | 1 | 0 | 0.00% | 100.00% |" in report
     assert "| Source · `public` | 3 | 0 | 50.00% | 100.00% | 66.67% |" in report
     assert "| Source · `public:fixture` | 2 | 0 | 50.00% | 100.00% | 66.67% |" in report
     assert "| Source · `synthetic` | 2 | 1 | 0.00% | 0.00% | 0.00% |" in llm_report
@@ -80,6 +80,31 @@ def test_metrics_and_report_with_mocked_detector(tmp_path):
     assert "| `bank` | scam |" in rules_report
     assert "private" not in report
     assert b"private" not in cache.read_bytes()
+
+
+def test_legitimate_only_groups_use_false_positive_rates_at_both_cutoffs():
+    examples = [
+        run_eval.Example(CheckRequest(message="Fixture"), "legitimate", kind, source)
+        for kind, source in (
+            ("otp", "synthetic"), ("otp", "synthetic"), ("otp", "synthetic"),
+            ("unknown", "public:zenodo-enron"), ("unknown", "public:zenodo-enron"),
+        )
+    ]
+    predictions = [
+        run_eval.Prediction(verdict, score, "used")
+        for verdict, score in (("likely_scam", 0.8), ("suspicious", 0.5), ("likely_safe", 0.0),
+                               ("suspicious", 0.5), ("likely_safe", 0.0))
+    ]
+
+    report = run_eval.render_report(examples, predictions)
+    strict, broad = report.split("### Suspicious or likely scam", 1)
+    assert "| False-positive rate | Specificity |" in strict
+    assert "| False-positive rate | Specificity |" in broad
+    assert "| Precision | Recall | F1 |" not in report
+    assert "| Type · `otp` | 3 | 1 | 33.33% | 66.67% |" in strict
+    assert "| Type · `otp` | 3 | 1 | 66.67% | 33.33% |" in broad
+    assert "| Source · `public:zenodo-enron` | 2 | 1 | 0.00% | 100.00% |" in strict
+    assert "| Source · `public:zenodo-enron` | 2 | 1 | 50.00% | 50.00% |" in broad
 
 
 def test_worst_errors_are_ranked_and_limited_per_label():
