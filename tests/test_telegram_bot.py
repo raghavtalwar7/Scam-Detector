@@ -549,3 +549,17 @@ def test_localized_telegram_buttons_keep_the_original_result_language(telegram):
     assert all(step in steps["text"] for step in web_result["next_steps"])
     aftermath = press_button(client, steps, "Ya hice clic o pagué")
     assert all(step in aftermath["text"] for step in web_result["aftermath"])
+
+
+def test_telegram_switches_to_hindi_and_keeps_follow_up_guidance_in_hindi(telegram):
+    client, _ = telegram
+    english = deliver_reply(client, text="Could you check this message for me?")
+    hindi = deliver_reply(client, text="हिंदी में जवाब दें: Pay the invoice immediately.")
+    unclear = deliver_reply(client, text="1234")
+
+    assert "Likely safe" in english["text"]
+    assert "<b>🟠 संदिग्ध संदेश</b>" in hindi["text"]
+    assert "<code>Pay the invoice</code>" in hindi["text"]
+    assert "संभवतः सुरक्षित" in unclear["text"]
+    steps = press_button(client, hindi, "क्या करें")
+    assert "जवाब देने, लिंक खोलने" in steps["text"]
