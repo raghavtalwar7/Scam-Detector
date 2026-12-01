@@ -4,16 +4,16 @@ const verdicts = {
   likely_safe: { label: "Likely safe", icon: "✓" },
 };
 const labels = {
-  impersonation: "Uses a trusted name",
-  urgency: "Pressure to act quickly",
-  reward: "Promise of a reward",
-  trust_building: "Tries to earn your trust",
-  payment_request: "Asks for money",
-  sensitive_information_request: "Asks for private information",
-  channel_switch: "Asks you to use a link or contact",
-  lookalike_link: "Link looks like a known site",
-  obscured_link: "Link hides where it goes",
-  suspicious_link: "Suspicious link",
+  impersonation: ["Uses a trusted name", "Impersonation"],
+  urgency: ["Pressure to act quickly", "Pressure"],
+  reward: ["Promise of a reward", "Reward"],
+  trust_building: ["Tries to earn your trust", "Trust"],
+  payment_request: ["Asks for money", "Payment"],
+  sensitive_information_request: ["Asks for private information", "Private details"],
+  channel_switch: ["Asks you to use a link or contact", "New contact"],
+  lookalike_link: ["Link looks like a known site", "Lookalike link"],
+  obscured_link: ["Link hides where it goes", "Hidden link"],
+  suspicious_link: ["Suspicious link", "Suspicious link"],
 };
 const rulesOnlyReasons = {
   not_configured: "The AI check isn’t set up.",
@@ -23,35 +23,68 @@ const rulesOnlyReasons = {
   provider_error: "The AI check is unavailable.",
   invalid_response: "The AI check returned an unusable result.",
 };
+const examples = {
+  parcel: "PostNL: We couldn’t deliver your parcel. Pay the fee within 24 hours at https://postnl-redelivery.example/pay",
+  family: "Hi Mum, this is my new number. Please pay the £480 repair bill immediately. I’ll send you my new account details.",
+  safe: "Dinner is at six as usual. See you there!",
+};
 
 const byId = (id) => document.getElementById(id);
 const form = byId("check-form");
 const messageField = byId("message");
 const senderField = byId("sender");
 const result = byId("result");
-const statusMessage = byId("status");
 const checkButton = form.querySelector('button[type="submit"]');
-const themeButton = byId("theme-toggle");
+const checkLabel = byId("check-label");
+const checkArrow = byId("check-arrow");
+const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
+const themeButton = byId("theme-toggle");
 const themeKey = "second-look-theme";
+const tabs = [...byId("input-tabs").querySelectorAll('[role="tab"]')];
+const screenshotField = byId("screenshot");
+const dropZone = byId("drop-zone");
+const chooseScreenshot = byId("choose-screenshot");
+const removeScreenshot = byId("remove-screenshot");
+const screenshotImage = byId("screenshot-image");
+const checkingPanel = byId("checking-panel");
+const copyStatus = byId("copy-status");
+const copyFallback = byId("copy-fallback");
 let themePreference;
+let selectedTab = tabs[0];
+let screenshot;
+let previewURL;
+let pendingExample;
+let exampleFrame;
+let checkingTimer;
+let shareSummary = "";
 
 try {
   const savedTheme = localStorage.getItem(themeKey);
   if (savedTheme === "light" || savedTheme === "dark") themePreference = savedTheme;
 } catch {
-  // The theme still works for this page when browser storage is unavailable.
+  // The theme works for this page when browser storage is unavailable.
+}
+
+function activeTheme() {
+  return themePreference ?? (systemTheme.matches ? "dark" : "light");
 }
 
 function applyTheme() {
-  const theme = themePreference ?? (systemTheme.matches ? "dark" : "light");
+  const theme = activeTheme();
   document.documentElement.dataset.theme = theme;
   byId("theme-label").textContent = theme === "dark" ? "Light mode" : "Dark mode";
+  byId("sun-icon").hidden = theme !== "dark";
+  byId("moon-icon").hidden = theme !== "light";
 }
 
 themeButton.addEventListener("click", () => {
-  themePreference = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-  applyTheme();
+  themePreference = activeTheme() === "dark" ? "light" : "dark";
+  if (!reduceMotion.matches && document.startViewTransition) {
+    document.startViewTransition(applyTheme);
+  } else {
+    applyTheme();
+  }
   try {
     localStorage.setItem(themeKey, themePreference);
   } catch {
@@ -62,35 +95,211 @@ systemTheme.addEventListener("change", applyTheme);
 applyTheme();
 themeButton.hidden = false;
 
+function selectTab(tab) {
+  selectedTab = tab;
+  for (const candidate of tabs) {
+    const active = candidate === tab;
+    candidate.setAttribute("aria-selected", String(active));
+    candidate.tabIndex = active ? 0 : -1;
+    byId(candidate.getAttribute("aria-controls")).hidden = !active;
+  }
+  tab.focus();
+}
+
+const tabNavigation = {
+  ArrowLeft: (index) => (index + tabs.length - 1) % tabs.length,
+  ArrowRight: (index) => (index + 1) % tabs.length,
+  Home: () => 0,
+  End: () => tabs.length - 1,
+};
+for (const tab of tabs) {
+  tab.addEventListener("click", () => selectTab(tab));
+  tab.addEventListener("keydown", (event) => {
+    const next = tabNavigation[event.key];
+    if (!next) return;
+    event.preventDefault();
+    selectTab(tabs[next(tabs.indexOf(tab))]);
+  });
+}
+
+function clearFieldError(field) {
+  field.removeAttribute("aria-invalid");
+  byId(field.id + "-error").textContent = "";
+}
+
+function showFieldError(field, text) {
+  field.setAttribute("aria-invalid", "true");
+  byId(field.id + "-error").textContent = text;
+  field.focus();
+}
+
+function cancelExample() {
+  cancelAnimationFrame(exampleFrame);
+  pendingExample = undefined;
+}
+
+function finishExample() {
+  if (!pendingExample) return;
+  messageField.value = pendingExample.text;
+  byId("example-status").textContent = pendingExample.label + " example added.";
+  cancelExample();
+}
+
+for (const button of byId("examples").querySelectorAll("button")) {
+  button.addEventListener("click", () => {
+    cancelExample();
+    clearFieldError(messageField);
+    clearFieldError(senderField);
+    senderField.value = "";
+    byId("example-status").textContent = "";
+    pendingExample = { text: examples[button.dataset.example], label: button.textContent.trim() };
+    if (reduceMotion.matches) {
+      finishExample();
+      return;
+    }
+
+    const start = performance.now();
+    const text = pendingExample.text;
+    messageField.value = "";
+    function type(now) {
+      const elapsed = now - start;
+      if (elapsed >= 360) {
+        finishExample();
+      } else {
+        messageField.value = text.slice(0, Math.floor(text.length * elapsed / 360));
+        exampleFrame = requestAnimationFrame(type);
+      }
+    }
+    exampleFrame = requestAnimationFrame(type);
+  });
+}
+messageField.addEventListener("input", () => {
+  cancelExample();
+  clearFieldError(messageField);
+});
+senderField.addEventListener("input", () => clearFieldError(senderField));
+
+function updateScreenshot(file) {
+  if (previewURL) URL.revokeObjectURL(previewURL);
+  previewURL = file ? URL.createObjectURL(file) : undefined;
+  screenshot = file;
+  byId("screenshot-preview").hidden = !file;
+  removeScreenshot.hidden = !file;
+  byId("drop-help").hidden = Boolean(file);
+  dropZone.classList.toggle("has-file", Boolean(file));
+  byId("choose-label").textContent = file ? "Replace screenshot" : "Choose a screenshot";
+  byId("screenshot-name").textContent = file?.name ?? "";
+  if (file) {
+    const url = previewURL;
+    screenshotImage.src = url;
+    screenshotImage.decode().catch(() => {
+      if (previewURL === url) setScreenshotError("We couldn’t open this image. Choose a different screenshot.");
+    });
+  } else {
+    screenshotImage.removeAttribute("src");
+  }
+}
+
+function setScreenshotError(text) {
+  updateScreenshot();
+  chooseScreenshot.setAttribute("aria-invalid", "true");
+  byId("screenshot-error").textContent = text;
+  byId("screenshot-status").textContent = "";
+}
+
+function selectScreenshot(files) {
+  if (files.length === 0) return;
+  if (files.length !== 1) {
+    setScreenshotError("Choose one screenshot at a time.");
+    return;
+  }
+
+  const file = files[0];
+  const supported = file.type
+    ? ["image/png", "image/jpeg", "image/webp"].includes(file.type)
+    : /\.(png|jpe?g|webp)$/i.test(file.name);
+  if (!supported || file.size === 0) {
+    setScreenshotError("Choose a PNG, JPEG, or WebP screenshot.");
+    return;
+  }
+  if (file.size > 2 * 1024 * 1024) {
+    setScreenshotError("Choose an image up to 2 MB.");
+    return;
+  }
+
+  chooseScreenshot.removeAttribute("aria-invalid");
+  byId("screenshot-error").textContent = "";
+  updateScreenshot(file);
+  byId("screenshot-status").textContent = file.name + " selected.";
+}
+
+chooseScreenshot.addEventListener("click", () => screenshotField.click());
+screenshotField.addEventListener("change", () => {
+  selectScreenshot(screenshotField.files);
+  screenshotField.value = "";
+});
+removeScreenshot.addEventListener("click", () => {
+  updateScreenshot();
+  chooseScreenshot.focus();
+  byId("screenshot-status").textContent = "Screenshot removed.";
+});
+
+for (const type of ["dragover", "drop"]) {
+  window.addEventListener(type, (event) => {
+    if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+  });
+}
+dropZone.addEventListener("dragover", (event) => {
+  if (!event.dataTransfer.types.includes("Files")) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "copy";
+  dropZone.classList.add("is-dragging");
+});
+dropZone.addEventListener("dragleave", (event) => {
+  if (!dropZone.contains(event.relatedTarget)) dropZone.classList.remove("is-dragging");
+});
+dropZone.addEventListener("drop", (event) => {
+  if (!event.dataTransfer.types.includes("Files")) return;
+  event.preventDefault();
+  dropZone.classList.remove("is-dragging");
+  selectScreenshot(event.dataTransfer.files);
+});
+
 function highlight(message, tactics) {
   const ranges = [];
-  for (const { quote } of tactics) {
+  for (const { name, quote } of tactics) {
     let start = message.indexOf(quote);
     while (start !== -1) {
-      ranges.push([start, start + quote.length]);
+      ranges.push({ start, end: start + quote.length, tag: labels[name][1] });
       start = message.indexOf(quote, start + 1);
     }
   }
-  ranges.sort(([a], [b]) => a - b);
+  ranges.sort((a, b) => a.start - b.start);
   const merged = [];
-  for (const [start, end] of ranges) {
+  for (const { start, end, tag } of ranges) {
     const previous = merged.at(-1);
-    if (previous && start < previous[1]) {
-      previous[1] = Math.max(previous[1], end);
+    if (previous && start < previous.end) {
+      previous.end = Math.max(previous.end, end);
+      previous.tags.add(tag);
     } else {
-      merged.push([start, end]);
+      merged.push({ start, end, tags: new Set([tag]) });
     }
   }
 
   const preview = byId("preview");
   preview.replaceChildren();
   let position = 0;
-  for (const [start, end] of merged) {
+  merged.forEach(({ start, end, tags }, index) => {
     const mark = document.createElement("mark");
     mark.textContent = message.slice(start, end);
-    preview.append(message.slice(position, start), mark);
+    mark.style.setProperty("--highlight-delay", Math.min(index, 4) * 40 + "ms");
+    const badge = document.createElement("span");
+    badge.className = "inline-clue";
+    badge.setAttribute("aria-hidden", "true");
+    badge.textContent = [...tags].join(" · ");
+    preview.append(message.slice(position, start), mark, badge);
     position = end;
-  }
+  });
   preview.append(message.slice(position));
 }
 
@@ -99,7 +308,7 @@ function renderClues(tactics, evidence) {
     const item = document.createElement("li");
     const tag = document.createElement("span");
     tag.className = "clue-tag";
-    tag.textContent = labels[name];
+    tag.textContent = labels[name][0];
     const phrase = document.createElement("span");
     phrase.className = "clue-quote";
     phrase.textContent = "“" + quote + "”";
@@ -130,86 +339,147 @@ function renderList(id, lines) {
   byId(id).replaceChildren(...items);
 }
 
-function showResult(message, data) {
+function showResult(message, data, fromScreenshot) {
   const heading = byId("verdict");
   const { label, icon } = verdicts[data.verdict];
+  const score = Math.round(data.score * 100);
   result.dataset.verdict = data.verdict;
   heading.textContent = label;
   byId("verdict-icon").textContent = icon;
+  byId("score-value").textContent = score + " / 100";
+  byId("score-meter").setAttribute("aria-valuenow", score);
+  byId("score-fill").style.setProperty("--score", score / 100);
   const reason = rulesOnlyReasons[data.llm_status] ?? "";
   byId("analysis-source").textContent = data.analysis_source === "llm"
     ? "Checked with rules and AI."
     : ("Checked with rules only. " + reason).trim();
 
-  const tactics = data.tactics.filter(({ quote }) => quote && message.includes(quote));
+  byId("preview-heading").textContent = fromScreenshot ? "Text from your screenshot" : "Your message";
+  const tactics = data.tactics.filter(({ name, quote }) => labels[name] && quote && message.includes(quote));
   highlight(message, tactics);
   const hasClues = renderClues(tactics, data.evidence);
   byId("uncertain").hidden = hasClues || data.verdict !== "suspicious";
   renderList("next-steps", data.next_steps);
   renderList("aftermath", data.aftermath);
+  byId("advice").open = true;
   byId("recovery").open = data.verdict !== "likely_safe";
-  showStatus("");
+  shareSummary = [
+    "Second Look result: " + label,
+    "Scam risk score: " + score + "/100",
+    "",
+    "What to do",
+    ...data.next_steps.map((step, index) => (index + 1) + ". " + step),
+  ].join("\n");
+  copyStatus.textContent = "";
+  copyFallback.hidden = true;
+  byId("share-text").value = "";
   result.hidden = false;
   heading.focus();
 }
 
-function showStatus(text, isError = false) {
-  statusMessage.classList.toggle("is-error", isError);
-  statusMessage.textContent = text;
+byId("copy-result").addEventListener("click", async () => {
+  const summary = shareSummary;
+  try {
+    await navigator.clipboard.writeText(summary);
+    if (summary !== shareSummary) return;
+    copyFallback.hidden = true;
+    copyStatus.textContent = "Summary copied without the original message.";
+  } catch {
+    if (summary !== shareSummary) return;
+    copyFallback.hidden = false;
+    const shareText = byId("share-text");
+    shareText.value = summary;
+    shareText.focus();
+    shareText.select();
+    copyStatus.textContent = "Your browser couldn’t copy it. Use the selected summary below.";
+  }
+});
+
+function startChecking(fromScreenshot) {
+  checkButton.setAttribute("aria-disabled", "true");
+  checkLabel.textContent = "Checking…";
+  checkArrow.hidden = true;
+  const heading = fromScreenshot ? "Reading your screenshot…" : "Checking your message…";
+  const tips = [
+    "A sleeping server can take a minute to wake up.",
+    "We’re looking for warning signs in the message.",
+    "It’s okay to wait before replying, clicking, or paying.",
+  ];
+  byId("checking-status").textContent = heading + " " + tips[0];
+  byId("checking-heading").textContent = heading;
+  checkingPanel.hidden = false;
+  const tip = byId("checking-tip");
+  function showTip(text) {
+    const line = document.createElement("span");
+    line.textContent = text;
+    tip.replaceChildren(line);
+  }
+  showTip(tips[0]);
+  if (!reduceMotion.matches) {
+    let index = 0;
+    checkingTimer = setInterval(() => {
+      index = (index + 1) % tips.length;
+      showTip(tips[index]);
+    }, 5000);
+  }
 }
 
-function showFieldError(field, text) {
-  field.setAttribute("aria-invalid", "true");
-  byId(field.id + "-error").textContent = text;
-  field.focus();
+function stopChecking() {
+  clearInterval(checkingTimer);
+  checkingPanel.hidden = true;
+  byId("checking-status").textContent = "";
+  checkButton.removeAttribute("aria-disabled");
+  checkLabel.textContent = "Check message";
+  checkArrow.hidden = false;
 }
 
-const screenshotField = byId("screenshot");
-
-for (const field of [messageField, senderField, screenshotField]) {
-  field.addEventListener("input", () => {
-    if (field.hasAttribute("aria-invalid")) {
-      field.removeAttribute("aria-invalid");
-      byId(field.id + "-error").textContent = "";
-    }
-  });
-}
+reduceMotion.addEventListener("change", () => {
+  if (!reduceMotion.matches) return;
+  finishExample();
+  clearInterval(checkingTimer);
+});
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (checkButton.hasAttribute("aria-disabled")) return;
 
+  finishExample();
+  const fromScreenshot = selectedTab.id === "screenshot-tab";
   const message = messageField.value;
   const sender = senderField.value;
-  const screenshot = screenshotField.files[0];
+  const file = screenshot;
+  const status = byId("status");
   result.hidden = true;
+  shareSummary = "";
   byId("preview").replaceChildren();
   byId("clues").replaceChildren();
-  showStatus("");
-  if (screenshot && screenshot.size > 2 * 1024 * 1024) {
-    showFieldError(screenshotField, "Choose an image up to 2 MB.");
+  status.textContent = "";
+
+  if (fromScreenshot && !file) {
+    if (!byId("screenshot-error").textContent) setScreenshotError("Choose a screenshot to check.");
+    chooseScreenshot.focus();
     return;
   }
-  if (!screenshot && !message.trim()) {
-    showFieldError(messageField, "Paste a message to check.");
-    return;
-  }
-  if (!screenshot && [...message].length > 8000) {
-    showFieldError(messageField, "Shorten the message to 8,000 characters or fewer.");
-    return;
-  }
-  if (!screenshot && [...sender].length > 256) {
-    showFieldError(senderField, "Shorten the sender to 256 characters or fewer.");
-    return;
+  if (!fromScreenshot) {
+    if (!message.trim()) {
+      showFieldError(messageField, "Paste a message to check.");
+      return;
+    }
+    if ([...message].length > 8000) {
+      showFieldError(messageField, "Shorten the message to 8,000 characters or fewer.");
+      return;
+    }
+    if ([...sender].length > 256) {
+      senderField.closest("details").open = true;
+      showFieldError(senderField, "Shorten the sender to 256 characters or fewer.");
+      return;
+    }
   }
 
-  checkButton.setAttribute("aria-disabled", "true");
-  checkButton.textContent = "Checking…";
-  const action = screenshot ? "Reading your screenshot." : "Checking your message.";
-  showStatus(action + " If the free server is asleep, it may take about 30 seconds to wake up.");
+  startChecking(fromScreenshot);
   try {
-    const response = screenshot
-      ? await fetch("/check/screenshot", { method: "POST", body: screenshot })
+    const response = fromScreenshot
+      ? await fetch("/check/screenshot", { method: "POST", body: file })
       : await fetch("/check", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -217,18 +487,33 @@ form.addEventListener("submit", async (event) => {
         });
     const data = await response.json();
     if (!response.ok) {
-      if (screenshot && typeof data.detail === "string") {
-        showStatus(data.detail, true);
+      if (fromScreenshot && typeof data.detail === "string") {
+        status.textContent = data.detail;
         return;
       }
       throw new Error("Check failed");
     }
-    showResult(screenshot ? data.message : message, data);
+    showResult(fromScreenshot ? data.message : message, data, fromScreenshot);
   } catch {
-    showStatus("We couldn’t check this message. Please try again.", true);
+    status.textContent = "We couldn’t check this message. Please try again.";
   } finally {
-    checkButton.removeAttribute("aria-disabled");
-    checkButton.textContent = "Check message";
+    stopChecking();
   }
 });
+
+if ("IntersectionObserver" in window && !reduceMotion.matches) {
+  const observer = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      entry.target.classList.replace("reveal-pending", "reveal-active");
+      observer.unobserve(entry.target);
+    }
+  });
+  for (const section of document.querySelectorAll(".reveal-on-scroll")) {
+    if (section.getBoundingClientRect().top > innerHeight) {
+      section.classList.add("reveal-pending");
+      observer.observe(section);
+    }
+  }
+}
 checkButton.disabled = false;

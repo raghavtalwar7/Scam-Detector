@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Second Look | Scam message checker</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400..800&amp;display=swap">
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/check.js" defer></script>
 </head>
@@ -14,8 +17,13 @@
         <span class="brand-icon" aria-hidden="true"><span>✓</span></span>
         Second Look
       </div>
+      <nav class="site-nav" aria-label="About Second Look">
+        <a href="#how-heading">How it works</a>
+        <a href="#telegram-heading">Telegram</a>
+      </nav>
       <button class="theme-toggle" id="theme-toggle" type="button" hidden>
-        <span aria-hidden="true">◐</span>
+        <span class="theme-icon moon" id="moon-icon" aria-hidden="true"></span>
+        <span class="theme-icon sun" id="sun-icon" aria-hidden="true" hidden>☀︎</span>
         <span id="theme-label">Dark mode</span>
       </button>
     </div>
@@ -23,84 +31,182 @@
 
   <main class="page-width">
     <div class="hero">
-      <h1>Check a message for signs of a scam.</h1>
-      <p>Paste a message or choose a screenshot before you reply, click, or pay.</p>
+      <h1>Check before you click.</h1>
+      <p>Find out if a text, email, or screenshot looks like a scam.</p>
+      <div class="trust-strip">
+        <span class="trust-icon" aria-hidden="true">✓</span>
+        <strong>Tested on 460 messages</strong>
+        <a href="https://github.com/raghavtalwar7/Scam-Detector#results">300 public · 160 synthetic</a>
+      </div>
     </div>
 
-    <div class="content-layout">
-      <div class="checker">
-        <form class="check-card" id="check-form" method="post" action="/check" novalidate>
-          <div class="field">
-            <label for="message">Paste the message</label>
-            <textarea id="message" rows="4" autocomplete="off" spellcheck="false" aria-describedby="message-error"></textarea>
-            <p class="field-error" id="message-error" role="alert"></p>
+    <div class="checker">
+      <form class="check-card" id="check-form" method="post" action="/check" novalidate>
+        <div class="input-tabs" id="input-tabs" role="tablist" aria-label="Message format">
+          <button type="button" id="text-tab" role="tab" aria-controls="text-panel" aria-selected="true">
+            <span class="line-icon text-icon" aria-hidden="true"></span> Paste text
+          </button>
+          <button type="button" id="screenshot-tab" role="tab" aria-controls="screenshot-panel" aria-selected="false" tabindex="-1">
+            <span class="line-icon image-icon" aria-hidden="true"></span> Screenshot
+          </button>
+        </div>
+
+        <div id="text-panel" role="tabpanel" aria-labelledby="text-tab">
+          <label for="message">Paste the message</label>
+          <textarea id="message" rows="3" placeholder="Paste or type a text, email, or chat message here." autocomplete="off" spellcheck="false" aria-describedby="message-error" required></textarea>
+          <p class="field-error" id="message-error" role="alert"></p>
+
+          <div class="examples" role="group" aria-labelledby="example-label">
+            <span id="example-label">Try an example</span>
+            <div class="example-chips" id="examples">
+              <button type="button" data-example="parcel">Parcel scam</button>
+              <button type="button" data-example="family">“Hi Mum” scam</button>
+              <button type="button" data-example="safe">Normal message</button>
+            </div>
           </div>
-          <div class="field">
-            <label for="sender">Sender <span class="muted">(optional, for pasted text)</span></label>
+          <p class="sr-only" id="example-status" role="status"></p>
+
+          <details class="sender-field">
+            <summary>Add sender (optional)</summary>
+            <label for="sender">Sender</label>
             <input id="sender" type="text" placeholder="Name, number, or email" autocomplete="off" spellcheck="false" aria-describedby="sender-error">
             <p class="field-error" id="sender-error" role="alert"></p>
-          </div>
-          <div class="field">
-            <label for="screenshot">Or choose a screenshot <span class="muted">(PNG, JPEG, or WebP, up to 2 MB)</span></label>
-            <input id="screenshot" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="screenshot-error">
-            <p class="field-error" id="screenshot-error" role="alert"></p>
-          </div>
-          <p class="form-note muted" id="privacy-note">
-            Remove passwords and one-time codes before checking.
-            <a href="#privacy">How your message is used</a>
-          </p>
-          <button class="check-button" type="submit" aria-describedby="privacy-note" disabled>Check message</button>
-          <p class="status" id="status" role="status"></p>
-          <noscript><p>Turn on JavaScript in your browser to check a message.</p></noscript>
-        </form>
+          </details>
+        </div>
 
-        <section class="result-card" id="result" aria-labelledby="verdict" hidden>
-          <div class="verdict-banner">
+        <div id="screenshot-panel" role="tabpanel" aria-labelledby="screenshot-tab" hidden>
+          <input id="screenshot" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+          <div class="drop-zone" id="drop-zone">
+            <figure class="screenshot-preview" id="screenshot-preview" hidden>
+              <img id="screenshot-image" alt="Selected screenshot preview">
+              <figcaption id="screenshot-name"></figcaption>
+            </figure>
+            <button type="button" class="drop-trigger" id="choose-screenshot" aria-describedby="screenshot-help screenshot-error">
+              <span class="upload-icon" aria-hidden="true">↑</span>
+              <strong id="choose-label">Choose a screenshot</strong>
+              <span id="drop-help">or drag and drop it here</span>
+            </button>
+            <button type="button" class="remove-file" id="remove-screenshot" hidden>Remove screenshot</button>
+          </div>
+          <p class="muted screenshot-help" id="screenshot-help">PNG, JPEG, or WebP, up to 2 MB. Crop out private details first.</p>
+          <p class="field-error" id="screenshot-error" role="alert"></p>
+          <p class="sr-only" id="screenshot-status" role="status"></p>
+        </div>
+
+        <div class="form-actions">
+          <p class="form-note muted" id="privacy-note">
+            Remove passwords and codes. <a href="#privacy">Privacy</a>
+          </p>
+          <button class="check-button" type="submit" aria-describedby="privacy-note" disabled><span id="check-label">Check message</span> <span id="check-arrow" aria-hidden="true">→</span></button>
+        </div>
+        <p class="sr-only" id="checking-status" role="status"></p>
+        <div class="checking-panel" id="checking-panel" aria-hidden="true" hidden>
+          <p id="checking-heading"></p>
+          <p id="checking-tip" aria-hidden="true"></p>
+        </div>
+        <p class="status" id="status" role="status"></p>
+        <noscript><p>Turn on JavaScript in your browser to check a message.</p></noscript>
+      </form>
+
+      <section class="result-card" id="result" aria-labelledby="verdict" hidden>
+        <div class="verdict-banner">
+          <div class="verdict-top">
             <span class="verdict-icon" id="verdict-icon" aria-hidden="true"></span>
-            <div>
+            <div class="verdict-content">
               <h2 id="verdict" tabindex="-1"></h2>
               <p id="analysis-source"></p>
             </div>
           </div>
-          <div class="result-body">
-            <p id="uncertain" hidden>We couldn’t check enough to tell. Verify the message using a contact you trust.</p>
-            <div class="result-section">
-              <h3>Your message</h3>
-              <p id="preview"></p>
+          <div class="score">
+            <div class="score-label">
+              <span id="score-label">Scam risk score</span>
+              <strong id="score-value" aria-hidden="true"></strong>
             </div>
-            <div class="result-section" id="explanations" hidden>
-              <h3>What we noticed</h3>
-              <ul id="clues" role="list"></ul>
+            <div class="score-track" id="score-meter" role="meter" aria-labelledby="score-label" aria-valuemin="0" aria-valuemax="100">
+              <span id="score-fill"></span>
             </div>
-            <div class="result-section">
-              <h3>What to do</h3>
-              <ol id="next-steps"></ol>
-            </div>
-            <details id="recovery">
-              <summary>I already clicked or paid</summary>
-              <ol id="aftermath"></ol>
-            </details>
+            <p>A higher score means a stronger warning.</p>
           </div>
-        </section>
-      </div>
-
-      <aside class="guide">
-        <section aria-labelledby="how-heading">
-          <h2 id="how-heading">How it works</h2>
-          <p>Second Look looks for clues like a link that imitates a real site or pressure to pay quickly. You’ll see what stood out and what you can do next.</p>
-          <p>If you’re still unsure, check with the sender using a number or address you already trust.</p>
-        </section>
-        <section aria-labelledby="privacy">
-          <h2 id="privacy" tabindex="-1">Privacy</h2>
-          <p>We leave message text out of our logs. Google Gemini, Groq, or both may receive the screenshot or message text.</p>
-        </section>
-      </aside>
+        </div>
+        <div class="result-body">
+          <p id="uncertain" hidden>We couldn’t check enough to tell. Verify the message using a contact you trust.</p>
+          <div class="result-section">
+            <h3 id="preview-heading">Your message</h3>
+            <p id="preview"></p>
+          </div>
+          <div class="result-section" id="explanations" hidden>
+            <h3>What we noticed</h3>
+            <ul id="clues" role="list"></ul>
+          </div>
+          <details class="result-steps" id="advice">
+            <summary>What to do</summary>
+            <ol id="next-steps"></ol>
+          </details>
+          <details class="result-steps" id="recovery">
+            <summary>I already clicked or paid</summary>
+            <ol id="aftermath"></ol>
+          </details>
+          <div class="share">
+            <button type="button" class="secondary-button" id="copy-result">
+              <span class="line-icon copy-icon" aria-hidden="true"></span> Copy to share
+            </button>
+            <p class="muted" id="copy-status" role="status"></p>
+            <div id="copy-fallback" hidden>
+              <label for="share-text">Select and copy this summary</label>
+              <textarea id="share-text" rows="4" readonly></textarea>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
+
+    <section class="process reveal-on-scroll" aria-labelledby="how-heading">
+      <h2 id="how-heading" tabindex="-1">How it works</h2>
+      <ol class="process-list" role="list">
+        <li>
+          <span class="step-icon" aria-hidden="true"><span class="line-icon text-icon"></span></span>
+          <h3>Paste or upload</h3>
+          <p>Paste a text, email, or chat message, or choose a screenshot.</p>
+        </li>
+        <li>
+          <span class="step-icon" aria-hidden="true">✓</span>
+          <h3>We check rules + AI</h3>
+          <p>We look for warning signs like misleading links. AI helps explain them when available.</p>
+        </li>
+        <li>
+          <span class="step-icon" aria-hidden="true">→</span>
+          <h3>Get clear next steps</h3>
+          <p>See what stood out, what to do next, and what to do if you’ve already acted.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section class="telegram reveal-on-scroll" aria-labelledby="telegram-heading">
+      <div>
+        <h2 id="telegram-heading" tabindex="-1">Take Second Look to Telegram</h2>
+        <p>Forward a message or screenshot to the bot for a check. Set up a guardian to alert someone you trust when the bot finds a likely scam. The alert leaves out the message.</p>
+        <div class="telegram-actions">
+          <a class="telegram-button" href="https://t.me/Secondlook_scamcheck_bot">Open the Second Look Telegram bot <span aria-hidden="true">↗</span></a>
+          <a href="https://github.com/raghavtalwar7/Scam-Detector#set-up-guardian-alerts">Set up guardian alerts</a>
+        </div>
+      </div>
+      <figure class="phone">
+        <figcaption><span class="phone-handle" aria-hidden="true"></span>Example bot chat</figcaption>
+        <div class="phone-message">Hi Mum, I have a new number. Can you send money for a bill?</div>
+        <div class="phone-reply"><strong>Likely a scam</strong><br>Call your family member on the number you already have.</div>
+      </figure>
+    </section>
+
+    <section class="privacy reveal-on-scroll" aria-labelledby="privacy">
+      <h2 id="privacy" tabindex="-1">Privacy</h2>
+      <p>We leave message text out of our logs. Google Gemini, Groq, or both may receive the screenshot or message text. Your screenshot preview stays on this device until you check it.</p>
+    </section>
   </main>
 
   <footer class="site-footer">
-    <div class="page-width">
-      <a href="https://t.me/Secondlook_scamcheck_bot">Open the Second Look Telegram bot <span aria-hidden="true">↗</span></a>
+    <div class="page-width footer-inner">
+      <span>Second Look</span>
+      <a href="https://t.me/Secondlook_scamcheck_bot">Telegram bot <span aria-hidden="true">↗</span></a>
     </div>
   </footer>
 </body>

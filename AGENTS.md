@@ -43,7 +43,7 @@ Every `quote` must be an exact substring of the input. Never claim certainty; us
 - Free-tier LLMs are rate limited: cache LLM results by message hash, throttle eval runs, and fall back to rules-only verdicts on rate-limit errors.
 - Do not store user messages. Log only verdicts and scores, never message text.
 - Mock all external APIs (OpenAI, Telegram, Safe Browsing) in tests; tests must run offline.
-- Keep the web page dependency-free; no frameworks or build step.
+- Keep the web page in plain HTML, CSS, and JavaScript. Up to two free Google Fonts families are permitted with system font fallbacks. No JavaScript frameworks or build step.
 - If an eval score drops by more than 5 points, say so in the PR description.
 - In each PR description, add the stage, what changed, and how it was tested.
 - Every PR description must include `Closes #<issue>` for its task when one exists.
