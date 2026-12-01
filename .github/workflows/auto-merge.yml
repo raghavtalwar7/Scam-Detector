@@ -8,7 +8,10 @@ permissions: {}
 
 jobs:
   auto-merge:
-    if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: >-
+      ${{ !github.event.pull_request.draft
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && !startsWith(github.event.pull_request.head.ref, 'automation/codex-eval-') }}
     permissions:
       contents: read
     runs-on: ubuntu-latest
