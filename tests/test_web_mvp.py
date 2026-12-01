@@ -71,6 +71,7 @@ def test_family_scam_grounds_highlights_and_caches_assessment(client_and_provide
     data = response.json()
     assert set(data) == {
         "verdict", "score", "analysis_source", "llm_status", "tactics", "evidence", "next_steps", "aftermath",
+        "language", "labels",
     }
     assert (data["analysis_source"], data["llm_status"]) == ("llm", "used")
     assert (data["verdict"], data["score"]) == ("likely_scam", 0.80)
@@ -245,7 +246,7 @@ def test_lookalike_rule_overrides_reassuring_model(client_and_provider):
     provider.return_value = assessment("likely_safe")
     result = client.post("/check", json={"message": "Go to https://PayPa1.com/pay?reference=private."}).json()
     assert result["score"] == 0.8
-    assert result["evidence"] == [{"check": "lookalike_domain", "detail": "paypa1.com resembles paypal.com."}]
+    assert result["evidence"] == [{"check": "lookalike_domain", "detail": "PayPa1.com resembles paypal.com."}]
     assert result["tactics"][0]["quote"] == "PayPa1.com"
 
 
@@ -260,7 +261,7 @@ def test_lookalike_subdomains_keep_original_host_quote(client_and_provider, host
 
     result = client.post("/check", json={"message": f"Go to https://{host}/login."}).json()
     assert (result["verdict"], result["score"]) == ("likely_scam", 0.80)
-    assert result["evidence"] == [{"check": "lookalike_domain", "detail": "paypa1.com resembles paypal.com."}]
+    assert result["evidence"] == [{"check": "lookalike_domain", "detail": f"{host} resembles paypal.com."}]
     assert result["tactics"][0]["quote"] == host
 
 
@@ -426,3 +427,72 @@ def test_rules_count_distinct_signals_and_check_the_actual_host(
     assert result["verdict"] == verdict
     assert {item["check"] for item in result["evidence"]} == expected_checks
     assert all(item["quote"] in message for item in result["tactics"])
+
+
+def test_spanish_result_localizes_model_and_rule_evidence(client_and_provider):
+    client, provider = client_and_provider
+    message = "Tu cuenta está bloqueada. Comparte tu código en https://PayPa1.com/Inicio."
+    provider.return_value = assessment("suspicious", [
+        {"name": "sensitive_information_request", "quote": "Comparte tu código"},
+    ], "bank")
+
+    result = client.post("/check", json={"message": message}).json()
+
+    assert (result["language"], result["verdict"], result["score"]) == ("es", "likely_scam", 0.80)
+    assert result["labels"]["Likely a scam"] == "Probable estafa"
+    assert result["tactics"][0] == {
+        "name": "sensitive_information_request", "quote": "Comparte tu código",
+        "why": "El mensaje pide información privada.",
+    }
+    assert result["evidence"][0]["detail"] == "PayPa1.com se parece a paypal.com."
+    assert result["next_steps"][0].startswith("No te apresures")
+    assert result["aftermath"][0].startswith("Si compartiste datos bancarios")
+    provider.assert_awaited_once_with(message)
+
+
+def test_reply_language_override_leaves_risk_and_quotes_intact(client_and_provider):
+    client, provider = client_and_provider
+    provider.return_value = assessment("likely_safe")
+    message = "Pay the invoice immediately."
+    english = client.post("/check", json={"message": message}).json()
+    french = client.post("/check", json={"message": f"{message} Please reply in French."}).json()
+    german = client.post("/check", json={"message": message, "reply_language": "de-DE"}).json()
+
+    assert [english["language"], french["language"], german["language"]] == ["en", "fr", "de"]
+    assert french["labels"]["Suspicious"] == "Suspect"
+    assert german["labels"]["Suspicious"] == "Verdächtig"
+    for result in (french, german):
+        assert (result["score"], result["verdict"]) == (english["score"], english["verdict"])
+        assert [item["quote"] for item in result["tactics"]] == [item["quote"] for item in english["tactics"]]
+        assert result["next_steps"] != english["next_steps"]
+    provider.assert_awaited_once_with(message)
+
+
+def test_mixed_language_uses_request_and_unclear_input_uses_conversation(client_and_provider):
+    client, provider = client_and_provider
+    provider.return_value = assessment("likely_safe")
+    message = "¿Puedes revisar este mensaje?: YOUR ACCOUNT IS LOCKED. VERIFY IMMEDIATELY."
+    mixed = client.post("/check", json={"message": message, "conversation_language": "fr"}).json()
+    unclear = client.post("/check", json={"message": "1234", "conversation_language": "fr"}).json()
+    default = client.post("/check", json={"message": "1234"}).json()
+
+    assert mixed["language"] == "es"
+    assert mixed["tactics"][0]["quote"] == "IMMEDIATELY"
+    assert unclear["language"] == "fr"
+    assert default["language"] == "en"
+
+
+def test_equivalent_multilingual_payment_rules_have_equal_risk(client_and_provider):
+    client, provider = client_and_provider
+    provider.side_effect = RateLimited
+    results = [client.post("/check", json={"message": message}).json() for message in (
+        "Pay the invoice immediately.",
+        "Paga la factura de inmediato.",
+        "Payez la facture immédiatement.",
+        "Zahlen Sie die Rechnung sofort.",
+        "Pague a fatura imediatamente.",
+    )]
+
+    assert [result["language"] for result in results] == ["en", "es", "fr", "de", "pt"]
+    assert {(result["verdict"], result["score"]) for result in results} == {("suspicious", 0.40)}
+    assert all(result["analysis_source"] == "rules_only" for result in results)

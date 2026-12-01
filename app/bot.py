@@ -19,6 +19,7 @@ from starlette.background import BackgroundTask
 from starlette.datastructures import State
 
 from app.detector.contract import CheckRequest, ScamType
+from app.detector.language import reply_directive, translate
 from app.detector.links import LinkInspector
 from app.detector.llm import Assessor
 from app.detector.merge import DetectionResult, detect
@@ -60,6 +61,7 @@ class Chat(BaseModel):
 
 
 class Sender(BaseModel):
+    id: StrictInt | None = None
     username: str | None = None
     first_name: str = ""
     last_name: str = ""
@@ -99,6 +101,7 @@ class Message(BaseModel):
     chat: Chat
     sender: Sender | None = Field(default=None, alias="from")
     text: str | None = None
+    caption: str | None = None
     forward_origin: ForwardOrigin | None = None
     photo: list[PhotoSize] = Field(default_factory=list)
     document: Document | None = None
@@ -193,7 +196,7 @@ def download_photo(token: str, photo: TelegramFile) -> bytes:
 
 async def check_message(
     message: Message, assessor: Assessor, token: str, screenshots: ScreenshotReader,
-    inspector: LinkInspector | None,
+    inspector: LinkInspector | None, conversation_language: str | None = None,
 ) -> DetectionResult | str:
     sender = message.forward_origin.original_sender() if message.forward_origin else None
     document = message.document
@@ -208,7 +211,7 @@ async def check_message(
         ):
             return HELP
         try:
-            payload = CheckRequest(message=message.text, sender=sender)
+            payload = CheckRequest(message=message.text, sender=sender, conversation_language=conversation_language)
         except ValidationError:
             return "Send a text message with 1 to 8,000 characters."
     elif not token:
@@ -218,6 +221,9 @@ async def check_message(
             try:
                 image = await run_in_threadpool(download_photo, token, image_file)
                 payload = await screenshots.read(image, sender)
+                payload.conversation_language = conversation_language
+                if message.caption:
+                    payload.reply_language, _ = reply_directive(message.caption)
             except ScreenshotError as error:
                 return str(error)
         try:
@@ -311,22 +317,24 @@ async def handle_callback(query: CallbackQuery, state: State) -> dict:
                     await run_in_threadpool(state.guardians.record_vote, action.verdict, action.action)
                 except SQLiteError:
                     logger.warning("Telegram feedback storage unavailable.")
-                    return {"method": "answerCallbackQuery", **answer, "text": "Couldn't save your vote. Try again."}
+                    return {"method": "answerCallbackQuery", **answer, "text": translate(
+                        action.language, "Couldn't save your vote. Try again.",
+                    )}
                 state.recent_votes[key] = None
                 if len(state.recent_votes) > 1024:
                     state.recent_votes.popitem(last=False)
         edit = {
             "method": "editMessageReplyMarkup", **target,
-            "reply_markup": keyboard(action.verdict, action.scam_type, action.view, voted=True),
+            "reply_markup": keyboard(action.verdict, action.scam_type, action.view, voted=True, language=action.language),
         }
-        answer["text"] = "Thanks for your feedback."
+        answer["text"] = translate(action.language, "Thanks for your feedback.")
     else:
         if action.action == action.view:
             return {"method": "answerCallbackQuery", **answer}
         edit = {
             "method": "editMessageText", **target,
             **edit_guidance(message.text, [entity.model_dump() for entity in message.entities], action, action.action),
-            "reply_markup": keyboard(action.verdict, action.scam_type, action.action, voted),
+            "reply_markup": keyboard(action.verdict, action.scam_type, action.action, voted, language=action.language),
         }
     if state.telegram_bot_token:
         await run_in_threadpool(telegram_request, state.telegram_bot_token, "answerCallbackQuery", answer)
@@ -358,16 +366,25 @@ async def telegram_webhook(request: Request) -> Response:
     background = None
     reply_options = {}
     if text is None:
-        result = await check_message(message, state.assessor, token, state.screenshots, state.links)
+        user_id = message.sender.id if message.sender else None
+        key = digest(secret.encode(), f"language:{message.chat.id}:{user_id}".encode(), "sha256")
+        previous_language = state.reply_languages.get(key)
+        result = await check_message(
+            message, state.assessor, token, state.screenshots, state.links, previous_language,
+        )
         if isinstance(result, str):
             text = result
         else:
+            state.reply_languages[key] = result.language
+            state.reply_languages.move_to_end(key)
+            if len(state.reply_languages) > 1024:
+                state.reply_languages.popitem(last=False)
             text = format_reply(result)
             reply_options = {"parse_mode": "HTML", "link_preview_options": NO_PREVIEWS}
             if token:
-                reply_options["reply_markup"] = keyboard(result.verdict, result.scam_type)
+                reply_options["reply_markup"] = keyboard(result.verdict, result.scam_type, language=result.language)
             else:
-                title, body = guidance("steps", result.verdict, result.scam_type)
+                title, body = guidance("steps", result.verdict, result.scam_type, result.language)
                 text += f"\n\n<b>{title}</b>\n{body}"
             if token and message.chat.type == "private" and result.verdict == "likely_scam":
                 name = message.sender.first_name.strip() if message.sender else ""

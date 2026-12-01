@@ -58,6 +58,12 @@ let pendingExample;
 let exampleFrame;
 let checkingTimer;
 let shareSummary = "";
+let conversationLanguage;
+let resultLabels = {};
+
+function resultText(key, fallback = key) {
+  return resultLabels[key] ?? fallback;
+}
 
 try {
   const savedTheme = localStorage.getItem(themeKey);
@@ -270,7 +276,7 @@ function highlight(message, tactics) {
   for (const { name, quote } of tactics) {
     let start = message.indexOf(quote);
     while (start !== -1) {
-      ranges.push({ start, end: start + quote.length, tag: labels[name][1] });
+      ranges.push({ start, end: start + quote.length, tag: resultText(name, labels[name][1]) });
       start = message.indexOf(quote, start + 1);
     }
   }
@@ -308,7 +314,7 @@ function renderClues(tactics, evidence) {
     const item = document.createElement("li");
     const tag = document.createElement("span");
     tag.className = "clue-tag";
-    tag.textContent = labels[name][0];
+    tag.textContent = resultText(name, labels[name][0]);
     const phrase = document.createElement("span");
     phrase.className = "clue-quote";
     phrase.textContent = "“" + quote + "”";
@@ -341,7 +347,11 @@ function renderList(id, lines) {
 
 function showResult(message, data, fromScreenshot) {
   const heading = byId("verdict");
-  const { label, icon } = verdicts[data.verdict];
+  const { label: englishLabel, icon } = verdicts[data.verdict];
+  conversationLanguage = data.language ?? "en";
+  result.lang = conversationLanguage;
+  resultLabels = data.labels ?? {};
+  const label = resultText(englishLabel);
   const score = Math.round(data.score * 100);
   result.dataset.verdict = data.verdict;
   heading.textContent = label;
@@ -351,10 +361,20 @@ function showResult(message, data, fromScreenshot) {
   byId("score-fill").style.setProperty("--score", score / 100);
   const reason = rulesOnlyReasons[data.llm_status] ?? "";
   byId("analysis-source").textContent = data.analysis_source === "llm"
-    ? "Checked with rules and AI."
-    : ("Checked with rules only. " + reason).trim();
+    ? resultText("Checked with rules and AI.")
+    : resultText("Only basic checks ran.", ("Checked with rules only. " + reason).trim());
 
-  byId("preview-heading").textContent = fromScreenshot ? "Text from your screenshot" : "Your message";
+  byId("preview-heading").textContent = resultText(fromScreenshot ? "Text from your screenshot" : "Your message");
+  byId("score-label").textContent = resultText("Scam risk score");
+  byId("clues-heading").textContent = resultText("What stood out", "What we noticed");
+  byId("links-heading").textContent = resultText("Link checks");
+  byId("advice-heading").textContent = resultText("What to do");
+  byId("recovery-heading").textContent = resultText("I already clicked or paid");
+  byId("copy-label").textContent = resultText("Copy summary", "Copy to share");
+  byId("share-label").textContent = resultText("Select and copy this summary");
+  byId("uncertain").textContent = resultText(
+    "We couldn’t check enough to tell. Verify the message using a contact you trust."
+  );
   const tactics = data.tactics.filter(({ name, quote }) => labels[name] && quote && message.includes(quote));
   highlight(message, tactics);
   const linkCheckTypes = new Set(["link_destination", "domain_age", "flagged_url", "safe_browsing_clear"]);
@@ -369,10 +389,10 @@ function showResult(message, data, fromScreenshot) {
   byId("advice").open = true;
   byId("recovery").open = data.verdict !== "likely_safe";
   shareSummary = [
-    "Second Look result: " + label,
-    "Scam risk score: " + score + "/100",
+    resultText("Second Look result") + ": " + label,
+    resultText("Scam risk score") + ": " + score + "/100",
     "",
-    "What to do",
+    resultText("What to do"),
     ...data.next_steps.map((step, index) => (index + 1) + ". " + step),
   ].join("\n");
   copyStatus.textContent = "";
@@ -388,7 +408,7 @@ byId("copy-result").addEventListener("click", async () => {
     await navigator.clipboard.writeText(summary);
     if (summary !== shareSummary) return;
     copyFallback.hidden = true;
-    copyStatus.textContent = "Summary copied without the original message.";
+    copyStatus.textContent = resultText("Summary copied without the original message.");
   } catch {
     if (summary !== shareSummary) return;
     copyFallback.hidden = false;
@@ -396,7 +416,7 @@ byId("copy-result").addEventListener("click", async () => {
     shareText.value = summary;
     shareText.focus();
     shareText.select();
-    copyStatus.textContent = "Your browser couldn’t copy it. Use the selected summary below.";
+    copyStatus.textContent = resultText("Your browser couldn’t copy it. Use the selected summary below.");
   }
 });
 
@@ -484,12 +504,15 @@ form.addEventListener("submit", async (event) => {
 
   startChecking(fromScreenshot);
   try {
+    const screenshotURL = conversationLanguage
+      ? "/check/screenshot?" + new URLSearchParams({ conversation_language: conversationLanguage })
+      : "/check/screenshot";
     const response = fromScreenshot
-      ? await fetch("/check/screenshot", { method: "POST", body: file })
+      ? await fetch(screenshotURL, { method: "POST", body: file })
       : await fetch("/check", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message, sender }),
+          body: JSON.stringify({ message, sender, conversation_language: conversationLanguage }),
         });
     const data = await response.json();
     if (!response.ok) {

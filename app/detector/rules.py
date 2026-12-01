@@ -3,6 +3,7 @@ from collections.abc import Iterator
 from urllib.parse import urlsplit
 
 from app.detector.contract import Evidence, Tactic
+from app.detector.language import translate
 
 URL = re.compile(r"(?:https?://|(?<![\w@./-])www\.)[^\s<>\x22\x27]+", re.IGNORECASE)
 LOOKALIKES = {"paypa1.com": "paypal.com", "northw1nd.example": "northwind.example"}
@@ -28,7 +29,22 @@ URGENCY = re.compile(
     r"|immediately|right now|act now|last chance|final notice)\b",
     re.IGNORECASE,
 )
-PARCEL = re.compile(r"\b(?:parcel|redelivery)\b", re.IGNORECASE)
+# Match common direct requests in each supported language with the same weights.
+LOCAL_PAYMENT = re.compile(
+    r"(?:^|[.!?;:\n])\s*(?:(?:por favor|bitte)\s*,?\s*)?"
+    r"(?P<request>(?:pag(?:a|ue|uen) (?:la|el|una|un|a|o|uma|um) (?:tasa|factura|depósito|tarifa|taxa|fatura)"
+    r"|payez (?:les|des|la|une|le|un) (?:frais|facture|dépôt|acompte)"
+    r"|zahlen sie (?:die|eine|den|einen) (?:gebühr|rechnung|anzahlung|betrag)))\b",
+    re.IGNORECASE,
+)
+LOCAL_URGENCY = re.compile(
+    r"\b(?:de inmediato|ahora mismo|último aviso|en (?:menos de )?\d+ (?:minutos?|horas?|días?)"
+    r"|immédiatement|tout de suite|dernier avis|dans les \d+ (?:minutes?|heures?|jours?)"
+    r"|sofort|letzte mahnung|innerhalb von \d+ (?:minuten?|stunden?|tagen?)"
+    r"|imediatamente|agora mesmo|último aviso|em até \d+ (?:minutos?|horas?|dias?))\b",
+    re.IGNORECASE,
+)
+PARCEL = re.compile(r"\b(?:parcel|redelivery|paquete|colis|paket|encomenda)\b", re.IGNORECASE)
 SUPPLIED_ROUTE = re.compile(
     r"\b(?:click|tap|follow|open|use|visit|go to|call|dial|ring|contact|reply|text|log[ -]?in|sign[ -]?in)\b"
     rf"[^.!?\n]{{0,42}}?(?:{URL.pattern}|\b(?:this|following) (?:link|number)\b"
@@ -130,7 +146,7 @@ Finding = tuple[Evidence, float, Tactic]
 split_url = getattr(urlsplit, "__wrapped__", urlsplit)
 
 
-def text_findings(message: str) -> list[Finding]:
+def text_findings(message: str, language: str = "en") -> list[Finding]:
     findings = []
     text_parts = URL.split(message)
     route = SUPPLIED_ROUTE.search(message)
@@ -138,27 +154,32 @@ def text_findings(message: str) -> list[Finding]:
     if route or has_link:
         action = route or next((match for text in text_parts if (match := ACCOUNT_ACTION.search(text))), None)
         if action and any(ACCOUNT_LURE.search(text) for text in text_parts):
-            why = "The message points you to its own contact to resolve an unexpected account problem."
+            why = translate(language, "The message points you to its own contact to resolve an unexpected account problem.")
             findings.append((
                 Evidence(check="account_lure", detail=why), STRONG_SIGNAL_WEIGHT,
                 Tactic(name="channel_switch", quote=action[0].rstrip(".,;!?)]}"), why=why),
             ))
         if reward := next((match for text in text_parts if (match := REWARD_LURE.search(text))), None):
-            why = "The message points you to its own contact to claim a possible reward."
+            why = translate(language, "The message points you to its own contact to claim a possible reward.")
             findings.append((
                 Evidence(check="reward_lure", detail=why), STRONG_SIGNAL_WEIGHT,
                 Tactic(name="reward", quote=reward[0], why=why),
             ))
     for text in text_parts:
+        payment_quote = None
         if payment := PAYMENT.search(text):
-            why = "This wording asks you to send money."
+            payment_quote = payment[1] or payment[2]
+        elif payment := LOCAL_PAYMENT.search(text):
+            payment_quote = payment["request"]
+        if payment_quote:
+            why = translate(language, "This wording asks you to send money.")
             findings.append((
                 Evidence(check="payment_request", detail=why),
                 STRONG_SIGNAL_WEIGHT,
-                Tactic(name="payment_request", quote=payment[1] or payment[2], why=why),
+                Tactic(name="payment_request", quote=payment_quote, why=why),
             ))
-        if urgency := URGENCY.search(text):
-            why = "This wording pressures you to act quickly."
+        if urgency := URGENCY.search(text) or LOCAL_URGENCY.search(text):
+            why = translate(language, "This wording pressures you to act quickly.")
             findings.append((
                 Evidence(check="urgency", detail=why),
                 STRONG_SIGNAL_WEIGHT,
@@ -181,7 +202,7 @@ def recipient_requests(pattern: re.Pattern[str], text_parts: list[str]) -> Itera
             yield match
 
 
-def corroborating_findings(message: str) -> list[Finding]:
+def corroborating_findings(message: str, language: str = "en") -> list[Finding]:
     text_parts = URL.split(message)
     family = any(FAMILY_CLAIM.search(text) for text in text_parts)
     exchange = any(EXCHANGE_PRETEXT.search(text) for text in text_parts)
@@ -189,7 +210,7 @@ def corroborating_findings(message: str) -> list[Finding]:
     findings = []
     for match in recipient_requests(SECRET_REQUEST, text_parts):
         if match["wallet"] or (match["code"] and (family or exchange)) or (match["card"] and family):
-            why = "The sender asks for private details that can give them access to money or an account."
+            why = translate(language, "The sender asks for private details that can give them access to money or an account.")
             findings.append((
                 Evidence(check="secret_handoff", detail=why), STRONG_SIGNAL_WEIGHT,
                 Tactic(name="sensitive_information_request", quote=match[0], why=why),
@@ -200,14 +221,14 @@ def corroborating_findings(message: str) -> list[Finding]:
         route for payment in payments if (route := DIVERTED_PAYMENT.match(payment.string, payment.end()))
     ), None)
     if destination and (family or financial):
-        why = "The sender asks you to pay using new or unusual payment details."
+        why = translate(language, "The sender asks you to pay using new or unusual payment details.")
         findings.append((
             Evidence(check="diverted_payment", detail=why), STRONG_SIGNAL_WEIGHT,
             Tactic(name="channel_switch", quote=destination["destination"] or destination["gift_cards"], why=why),
         ))
     advance_payment = next((payment[0] for payment in payments if ADVANCE_FEE.search(payment[0])), None)
     if advance_payment and financial:
-        why = "The sender asks you to pay a fee to get money or take up an investment offer."
+        why = translate(language, "The sender asks you to pay a fee to get money or take up an investment offer.")
         findings.append((
             Evidence(check="advance_fee", detail=why), STRONG_SIGNAL_WEIGHT,
             Tactic(name="payment_request", quote=advance_payment, why=why),
@@ -215,7 +236,7 @@ def corroborating_findings(message: str) -> list[Finding]:
     if financial and (payments or next(recipient_requests(OFFER_LINK, [message]), None)):
         promise = next(affirmative_matches(GUARANTEED_RETURN, text_parts), None)
         if promise:
-            why = "The sender promises certain profits and gives you a way to take up the offer."
+            why = translate(language, "The sender promises certain profits and gives you a way to take up the offer.")
             findings.append((
                 Evidence(check="guaranteed_return", detail=why), STRONG_SIGNAL_WEIGHT,
                 Tactic(name="reward", quote=promise["promise"], why=why),
@@ -260,7 +281,7 @@ def official_address_reference(message: str, start: int, end: int) -> bool:
     return False
 
 
-def url_findings(message: str) -> list[Finding]:
+def url_findings(message: str, language: str = "en") -> list[Finding]:
     findings = []
     for url in message_urls(message):
         try:
@@ -276,22 +297,22 @@ def url_findings(message: str) -> list[Finding]:
         if lookalike is not None:
             official = LOOKALIKES[lookalike]
             findings.append((
-                Evidence(check="lookalike_domain", detail=f"{lookalike} resembles {official}."),
+                Evidence(check="lookalike_domain", detail=translate(language, "{host} resembles {official}.", host=original_host, official=official)),
                 0.80,
-                Tactic(name="lookalike_link", quote=original_host, why=f"This address resembles {official}."),
+                Tactic(name="lookalike_link", quote=original_host, why=translate(language, "This address resembles {official}.", official=official)),
             ))
         if host in SHORTENERS:
             findings.append((
-                Evidence(check="obscured_url", detail=f"{host} is a link shortener."),
+                Evidence(check="obscured_url", detail=translate(language, "{host} is a link shortener.", host=original_host)),
                 0.25,
-                Tactic(name="obscured_link", quote=original_host, why="This short link hides where it goes."),
+                Tactic(name="obscured_link", quote=original_host, why=translate(language, "This short link hides where it goes.")),
             ))
         for brand, official_domains in BRAND_DOMAINS.items():
             names = BANK_HOST_NAMES if brand == "Bank of Tanzania" else (brand.lower(),)
             if any(name in host for name in names) and not any(
                 matches_domain(host, domain) for domain in official_domains
             ):
-                why = f"This address uses the {brand} name outside its official domains."
+                why = translate(language, "This address uses the {brand} name outside its official domains.", brand=brand)
                 findings.append((
                     Evidence(check="brand_impersonation", detail=why),
                     STRONG_SIGNAL_WEIGHT,
@@ -299,7 +320,7 @@ def url_findings(message: str) -> list[Finding]:
                 ))
         _, dot, tld = host.rpartition(".")
         if dot and tld in SUSPICIOUS_TLDS:
-            why = f"This address uses .{tld}, a low-cost ending that can be used for throwaway sites."
+            why = translate(language, "This address uses .{tld}, a low-cost ending that can be used for throwaway sites.", tld=tld)
             findings.append((
                 Evidence(check="suspicious_tld", detail=why),
                 STRONG_SIGNAL_WEIGHT,
@@ -308,10 +329,10 @@ def url_findings(message: str) -> list[Finding]:
     return findings
 
 
-def sender_finding(sender: str | None) -> tuple[Evidence, float] | None:
+def sender_finding(sender: str | None, language: str = "en") -> tuple[Evidence, float] | None:
     official = SENDER_LOOKALIKES.get((sender or "").strip().casefold())
     if official:
         return Evidence(
-            check="sender_pattern", detail=f"The sender name resembles {official}.",
+            check="sender_pattern", detail=translate(language, "The sender name resembles {official}.", official=official),
         ), 0.20
     return None

@@ -28,6 +28,10 @@ Open `http://127.0.0.1:8000/` in your browser.
 
 [Regenerate the README demo](docs/demo-recording.md).
 
+## Reply languages
+
+Web results and Telegram scam-check replies support English, Spanish, French, German, and Portuguese. For a different reply language, put a request such as “Please reply in French:” before the message or on its own line. The web tab or Telegram chat uses the previous reply language when the latest message is unclear, and starts in English when there is no previous reply. The web API also accepts a `reply_language` code such as `fr`.
+
 ## Check a screenshot
 
 Choose a PNG, JPEG, or WebP screenshot up to 2 MB in the web form, or send or forward a photo to the Telegram bot. Gemini reads the screenshot using the configured free-tier key. When Gemini is unavailable and a Groq key is configured, the app uses Groq's vision model. The same detector checks the extracted text. The app does not save the image or extracted text. Crop out private details before sharing. [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing) · [Groq vision](https://console.groq.com/docs/vision)
@@ -57,7 +61,7 @@ FastAPI serves the page at `/`, its CSS and JavaScript under `/static/`, and the
 
 1. Set `TELEGRAM_WEBHOOK_SECRET` on the FastAPI service to a random value using letters, numbers, `_`, or `-`. Set `TELEGRAM_BOT_TOKEN` to the token from BotFather to enable typing status, reply buttons, screenshot downloads, and guardian alerts, then restart the service.
 2. Use your bot token to call Telegram's `setWebhook` method. Set `url` to the public HTTPS URL ending in `/telegram/webhook`, `secret_token` to the same secret, and `allowed_updates` to `["message", "callback_query"]`. Repeat this step for an existing webhook configured to receive only messages. [Telegram webhook documentation](https://core.telegram.org/bots/api#setwebhook)
-3. Open your bot in Telegram and send `/start`. Forward a text message or screenshot, or paste the text, to get a reply in English. Tap a button below the verdict for tips or to vote on the result.
+3. Open your bot in Telegram and send `/start`. Forward a text message or screenshot, or paste the text, to get a scam-check reply. Tap a button below the verdict for tips or to vote on the result.
 
 ### Set up guardian alerts
 

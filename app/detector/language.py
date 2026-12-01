@@ -1,0 +1,82 @@
+"""Reply language selection and offline translation of detector copy."""
+
+import re
+from functools import lru_cache
+
+from lingua import Language, LanguageDetector, LanguageDetectorBuilder
+
+from app.detector.translations import TRANSLATIONS
+
+LANGUAGES = {
+    "en": (Language.ENGLISH, "English", "anglais", "inglés", "inglês", "Englisch"),
+    "es": (Language.SPANISH, "Spanish", "español", "espagnol", "espanhol", "Spanisch"),
+    "fr": (Language.FRENCH, "French", "français", "francés", "francês", "Französisch"),
+    "de": (Language.GERMAN, "German", "Deutsch", "allemand", "alemán", "alemão"),
+    "pt": (Language.PORTUGUESE, "Portuguese", "português", "portugués", "portugais", "Portugiesisch"),
+}
+ALIASES = {name.casefold(): code for code, (_, *names) in LANGUAGES.items() for name in (code, *names)}
+NAMES = "|".join(map(re.escape, sorted(ALIASES, key=len, reverse=True)))
+DIRECTIVE = re.compile(
+    r"(?:^|(?<=[.!?\n]))[ \t]*(?:(?:can|could|would) you\s+)?(?:(?:please|por favor|bitte)\s+)?"
+    r"(?:(?:reply|respond|answer)(?:\s+to\s+me)?\s+in|"
+    r"(?:responde|responda|contesta|conteste|responder|responda-me)\s+en|"
+    r"(?:responda|responde|responder)\s+em|"
+    r"(?:réponds|répondez|répondre)(?:-moi)?\s+en|(?:antworte|antworten Sie)\s+auf)"
+    rf"\s+(?P<language>{NAMES})(?:\s*,?\s*(?:please|por favor|s'il vous plaît|bitte))?"
+    r"(?:[.!?](?=\s|$)|(?=[ \t]*[:\n]|\s*$))",
+    re.IGNORECASE,
+)
+REQUEST = re.compile(
+    r"\b(?:check|scam|analyse|analyze|vérifi(?:e[rz]?|er)|arnaque|estafa|revis(?:a|ar|e)|analiz(?:a|ar|e)|"
+    r"prüf\w*|betrug|golpe|verific\w*)\b", re.IGNORECASE,
+)
+GREETINGS = {"hello": "en", "hola": "es", "bonjour": "fr", "hallo": "de", "olá": "pt"}
+LINK_OR_EMAIL = re.compile(r"(?:https?://)?[\w@-]+(?:\.[\w-]+)+(?:/[^\s]*)?", re.IGNORECASE)
+
+
+@lru_cache(maxsize=1)
+def language_detector() -> LanguageDetector:
+    return (
+        LanguageDetectorBuilder.from_languages(*(entry[0] for entry in LANGUAGES.values()))
+        .with_minimum_relative_distance(0.12)
+        .build()
+    )
+
+
+def supported_language(value: str | None) -> str | None:
+    if value:
+        return ALIASES.get(value.strip().casefold().replace("_", "-").split("-")[0])
+
+
+def reply_directive(message: str) -> tuple[str | None, str]:
+    for directive in reversed(list(DIRECTIVE.finditer(message))):
+        before = message[:directive.start()].strip()
+        after = message[directive.end():].lstrip(": \t\r\n")
+        if not before or not after:
+            return ALIASES[directive["language"].casefold()], before or after or message
+    return None, message
+
+
+def select_language(
+    message: str, explicit: str | None = None, conversation: str | None = None,
+) -> tuple[str, str]:
+    directive, message = reply_directive(message)
+    if language := supported_language(explicit) or directive:
+        return language, message
+
+    sample = LINK_OR_EMAIL.sub(" ", message).strip()
+    # A request introducing pasted evidence takes precedence over that evidence's language.
+    framing = re.split(r"[:\n“«\"]|(?<=[?!])\s+", sample, maxsplit=1)[0].strip()
+    if framing != sample and REQUEST.search(framing):
+        sample = framing
+    greeting = sample.casefold().strip("!?.¡¿ ")
+    if greeting in GREETINGS:
+        return GREETINGS[greeting], message
+    detected = language_detector().detect_language_of(sample) if sum(map(str.isalpha, sample)) >= 8 else None
+    language = next((code for code, (candidate, *_) in LANGUAGES.items() if candidate == detected), None)
+    return language or supported_language(conversation) or "en", message
+
+
+def translate(language: str, text: str, **values: str | int) -> str:
+    template = TRANSLATIONS.get(language, {}).get(text, text)
+    return template.format(**values) if values else template

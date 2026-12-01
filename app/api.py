@@ -7,17 +7,20 @@ from pathlib import Path
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import Field
 
 from app.bot import router as telegram_router
 from app.detector.contract import CheckRequest, CheckResponse
+from app.detector.language import translate
 from app.detector.links import LinkInspector
 from app.detector.llm import configured_assessor
 from app.detector.merge import detect
 from app.guardians import GuardianStore
+from app.telegram_reply import TACTICS
 from app.vision import MAX_IMAGE_BYTES, ScreenshotError, ScreenshotReader
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -37,6 +40,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.guardians = GuardianStore(Path(os.getenv("GUARDIAN_DB_PATH") or ROOT / "guardians.sqlite3"))
     app.state.alerted_updates = OrderedDict()
     app.state.recent_votes = OrderedDict()
+    app.state.reply_languages = OrderedDict()
     app.state.vote_lock = asyncio.Lock()
     async with httpx.AsyncClient(timeout=5, follow_redirects=False, trust_env=False) as client:
         app.state.links = configured_link_inspector(client)
@@ -67,18 +71,45 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.post("/check", response_model=CheckResponse)
-async def check(payload: CheckRequest, request: Request, response: Response) -> CheckResponse:
+WEB_LABELS = (
+    "Likely a scam", "Suspicious", "Likely safe", "Scam risk score", "What stood out",
+    "Link checks", "What to do", "I already clicked or paid", "Your message",
+    "Text from your screenshot", "Checked with rules and AI.", "Only basic checks ran.",
+    "We couldn’t check enough to tell. Verify the message using a contact you trust.",
+    "Copy summary", "Second Look result", "Summary copied without the original message.",
+    "Your browser couldn’t copy it. Use the selected summary below.", "Select and copy this summary",
+)
+
+
+class WebCheckResponse(CheckResponse):
+    labels: dict[str, str] = Field(default_factory=dict)
+
+
+def web_result(result: CheckResponse) -> dict:
+    data = result.model_dump()
+    if result.language != "en":
+        data["labels"] = {label: translate(result.language, label) for label in WEB_LABELS}
+        data["labels"].update({name: translate(result.language, label) for name, label in TACTICS.items()})
+    return data
+
+
+@app.post("/check", response_model=WebCheckResponse)
+async def check(payload: CheckRequest, request: Request, response: Response) -> WebCheckResponse:
     response.headers["Cache-Control"] = "no-store"
-    return await detect(payload, request.app.state.assessor, request.app.state.links)
+    result = await detect(payload, request.app.state.assessor, request.app.state.links)
+    return WebCheckResponse(**web_result(result))
 
 
-class ScreenshotResponse(CheckResponse):
+class ScreenshotResponse(WebCheckResponse):
     message: str
 
 
 @app.post("/check/screenshot", response_model=ScreenshotResponse)
-async def check_screenshot(request: Request, response: Response) -> Response | ScreenshotResponse:
+async def check_screenshot(
+    request: Request, response: Response,
+    conversation_language: str | None = Query(default=None, max_length=32),
+    reply_language: str | None = Query(default=None, max_length=32),
+) -> Response | ScreenshotResponse:
     no_store = {"Cache-Control": "no-store"}
     image = bytearray()
     try:
@@ -93,6 +124,8 @@ async def check_screenshot(request: Request, response: Response) -> Response | S
     finally:
         image.clear()
     try:
+        payload.conversation_language = conversation_language
+        payload.reply_language = reply_language
         result = await detect(payload, request.app.state.assessor, request.app.state.links)
     except Exception:  # noqa: BLE001 - detector errors can contain the extracted text.
         return JSONResponse(
@@ -100,4 +133,4 @@ async def check_screenshot(request: Request, response: Response) -> Response | S
             status_code=503, headers=no_store,
         )
     response.headers.update(no_store)
-    return ScreenshotResponse(message=payload.message, **result.model_dump())
+    return ScreenshotResponse(message=payload.message, **web_result(result))
