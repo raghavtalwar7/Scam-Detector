@@ -394,3 +394,17 @@ def test_example_checking_and_result_motion(open_page, motion):
         expect(process).to_have_css("animation-name", "none")
     else:
         expect(process).to_have_class("process reveal-on-scroll reveal-active")
+
+
+def test_link_results_appear_as_plain_text_in_result_card(open_page):
+    page, expect = open_page()
+    data = result("suspicious", evidence=[
+        {"check": "link_destination", "detail": "Short link from bit.ly goes to postnl-pay.top."},
+        {"check": "domain_age", "detail": "postnl-pay.top was registered 3 days ago."},
+    ])
+    page.route("**/check", lambda route: route.fulfill(json=data))
+    page.get_by_label("Paste the message").fill("See https://bit.ly/parcel")
+    page.get_by_role("button", name="Check message").click()
+    expect(page.get_by_role("heading", name="Link checks")).to_be_visible()
+    expect(page.locator("#link-details li")).to_have_text([item["detail"] for item in data["evidence"]])
+    expect(page.locator("#link-details a")).to_have_count(0)

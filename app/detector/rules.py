@@ -221,10 +221,13 @@ def corroborating_findings(message: str) -> list[Finding]:
     return findings
 
 
+def message_urls(message: str) -> Iterator[str]:
+    return (match.group().rstrip(".,;!?)]}") for match in URL.finditer(message))
+
+
 def url_findings(message: str) -> list[Finding]:
     findings = []
-    for match in URL.finditer(message):
-        url = match.group().rstrip(".,;!?)]}")
+    for url in message_urls(message):
         try:
             parsed = split_url(url)
             host = (parsed.hostname or "").rstrip(".")
