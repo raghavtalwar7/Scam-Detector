@@ -18,6 +18,7 @@ The Blueprint installs `requirements.txt` and starts Uvicorn on the port Render 
 | `TELEGRAM_WEBHOOK_SECRET` | Lets the server verify that Telegram sent a webhook request. |
 | `TELEGRAM_BOT_TOKEN` | Enables typing status, reply buttons, screenshot downloads, and guardian alerts. |
 | `GUARDIAN_DB_PATH` | Optionally chooses a writable path for guardian links and feedback votes. |
+| `FEEDBACK_DB_PATH` | Optionally chooses a writable path for web votes and opted-in message text. |
 | `SAFE_BROWSING_KEY` | Enables the free Google Safe Browsing link check. |
 | `PORT` | Supplied by Render for the web service. |
 
@@ -40,7 +41,7 @@ The Tanzania registry lists `bot.go.tz` as registered on July 24, 2009. The insp
 ## Known limits
 
 - Render spins down a free web service after 15 minutes without inbound traffic. The first request after a break may take about a minute. Telegram replies can also be delayed while the service starts. [Render free plan limits](https://render.com/docs/free)
-- Render's free filesystem is ephemeral. Deploys, restarts, and spin-downs can erase guardian links, pending codes, and feedback votes. Users can run the linking flow again after a reset. [Render free plan limits](https://render.com/docs/free)
+- Render's free filesystem is ephemeral. Deploys, restarts, and spin-downs can erase guardian links, pending codes, votes, and opted-in feedback. Users can run the linking flow again after a reset. [Render free plan limits](https://render.com/docs/free)
 - Free model quotas can limit availability. The detector falls back to local rules when neither configured provider returns a usable assessment.
 
 Screenshot checks require a configured image-capable provider and accept images up to 2 MB. Telegram photo checks also need the bot token to download the image. When image extraction is unavailable, users can paste the text instead.

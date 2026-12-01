@@ -95,7 +95,7 @@
 
         <div class="form-actions">
           <p class="form-note muted" id="privacy-note">
-            Remove passwords and codes. <a href="#privacy">Privacy</a>
+            Remove passwords and codes. Sharing text as feedback is optional. <a href="#privacy">Privacy</a>
           </p>
           <button class="check-button" type="submit" aria-describedby="privacy-note" disabled><span id="check-label">Check message</span> <span id="check-arrow" aria-hidden="true">→</span></button>
         </div>
@@ -150,6 +150,31 @@
             <summary id="recovery-heading">I already clicked or paid</summary>
             <ol id="aftermath"></ol>
           </details>
+          <details class="result-steps" id="report" hidden>
+            <summary><span id="report-heading">Report this scam</span></summary>
+            <div class="report-body">
+              <textarea id="report-text" aria-labelledby="report-heading" rows="5" readonly></textarea>
+              <button type="button" class="secondary-button" id="copy-report">Copy report</button>
+              <p class="muted" id="report-status" role="status"></p>
+              <h3 id="report-places">Where to report in the Netherlands</h3>
+              <ul id="report-links"></ul>
+            </div>
+          </details>
+          <div class="result-section feedback" aria-labelledby="feedback-heading">
+            <h3 id="feedback-heading">Was this result right?</h3>
+            <div id="feedback-options">
+              <label class="feedback-consent">
+                <input type="checkbox" id="feedback-share" aria-describedby="feedback-privacy">
+                <span id="feedback-prompt">Share this message anonymously to improve the checker?</span>
+              </label>
+              <p class="muted" id="feedback-privacy"></p>
+              <div class="feedback-buttons">
+                <button type="button" class="secondary-button" id="vote-right">👍 Right</button>
+                <button type="button" class="secondary-button" id="vote-wrong">👎 Wrong</button>
+              </div>
+            </div>
+            <p class="muted" id="feedback-status" role="status"></p>
+          </div>
           <div class="share">
             <button type="button" class="secondary-button" id="copy-result">
               <span class="line-icon copy-icon" aria-hidden="true"></span> <span id="copy-label">Copy to share</span>
@@ -204,6 +229,7 @@
     <section class="privacy reveal-on-scroll" aria-labelledby="privacy">
       <h2 id="privacy" tabindex="-1">Privacy</h2>
       <p>We leave message text out of our logs. Google Gemini, Groq, or both may receive the screenshot or message text. Your screenshot preview stays on this device until you check it. Public links may be contacted and checked with Google Safe Browsing, and their domain names may be sent to a public registry.</p>
+      <p>A feedback vote saves only the verdict and your vote. If you choose to share, we also save the text and reply language in a separate feedback table to improve the checker. We remove phone numbers and emails and leave out your account and chat details. Other private details may remain. For private Telegram chats, we hold a scrubbed copy in memory for up to 10 minutes so you can choose to share it after voting. Telegram keeps its own chat history.</p>
     </section>
   </main>
 

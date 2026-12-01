@@ -67,6 +67,54 @@ def result(verdict, *, score=0.8, tactics=(), evidence=()):
     }
 
 
+def test_report_copy_and_opt_in_feedback_in_browser(open_page):
+    page, expect = open_page(viewport={"width": 390, "height": 844})
+    text = "Pay right now. The private reference number is 12345."
+    report = {
+        "title": "Report this scam", "text": "I received a message that may be a scam.\n• “Pay right now”",
+        "places": "Where to report in the Netherlands", "bank": "Call your bank using the number on your card.",
+        "links": [{"label": "Fraudehelpdesk", "url": "https://www.fraudehelpdesk.nl/fraude-melden/"}],
+    }
+    data = {**result("suspicious"), "report": report}
+    page.route("**/check", lambda route: route.fulfill(json=data))
+    votes = []
+
+    def feedback(route):
+        votes.append(route.request.post_data_json)
+        route.fulfill(json={"shared": votes[-1]["share"]})
+
+    page.route("**/feedback", feedback)
+    page.evaluate("""Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: async value => { window.copiedReport = value; } }
+    })""")
+    page.get_by_label("Paste the message").fill(text)
+    check = page.get_by_role("button", name="Check message")
+    check.click()
+    page.get_by_text("Report this scam", exact=True).click()
+    expect(page.get_by_role("link", name="Fraudehelpdesk")).to_have_attribute("href", report["links"][0]["url"])
+    page.get_by_role("button", name="Copy report").click()
+    expect(page.locator("#report-status")).to_have_text("Report copied.")
+    assert page.evaluate("window.copiedReport") == report["text"]
+
+    consent = page.get_by_role("checkbox", name="Share this message anonymously to improve the checker?")
+    expect(consent).not_to_be_checked()
+    page.get_by_role("button", name="👍 Right").click()
+    expect(page.locator("#feedback-status")).to_have_text("Thanks for your feedback.")
+    assert votes[0]["vote"] == "right" and "message" not in votes[0]
+
+    check.click()
+    consent.check()
+    page.get_by_role("button", name="👎 Wrong").click()
+    expect(page.locator("#feedback-status")).to_have_text("Thanks. Your message was shared without phone numbers or emails.")
+    assert votes[1]["message"] == text and votes[1]["share"] is True
+    assert votes[0]["submission"] != votes[1]["submission"]
+
+    data.update(verdict="likely_safe", report=None)
+    check.click()
+    expect(page.locator("#report")).to_be_hidden()
+    expect(consent).not_to_be_checked()
+
+
 def test_keyboard_check_announces_wait_and_renders_exact_phrases(open_page):
     page, expect = open_page(viewport={"width": 390, "height": 844}, color_scheme="light")
     checks = []
@@ -171,6 +219,7 @@ def test_verdict_without_clues(open_page, verdict, label, icon, recovery_open):
         ("😀" * 8001, "", "message", "Shorten the message to 8,000 characters or fewer."),
         ("Message", "x" * 257, "sender", "Shorten the sender to 256 characters or fewer."),
     ],
+    ids=["blank-message", "long-message", "long-sender"],
 )
 def test_invalid_input_points_to_the_field(open_page, message, sender, field, warning):
     page, expect = open_page()

@@ -2,4 +2,6 @@
 __pycache__/
 .venv/
 /guardians.sqlite3*
+/feedback.sqlite3*
 /eval/.cache/
+/eval/private/

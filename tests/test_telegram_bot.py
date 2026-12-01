@@ -11,10 +11,11 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api, bot, vision
+from app import api, bot, feedback, vision
 from app.detector.contract import Evidence
 from app.detector.llm import Assessor, RawAssessment
 from app.guardians import GuardianStore
+from app.telegram_reply import units
 
 SECRET_HEADER = "X-Telegram-Bot-Api-Secret-Token"
 SECRET = "test-webhook-secret"
@@ -420,6 +421,10 @@ def test_link_findings_appear_in_reply_without_automatic_previews(telegram, monk
     assert reply["link_preview_options"] == {"is_disabled": True}
 
 
+def strip_reply_tags(text):
+    return unescape(re.sub(r"</?(?:b|code|pre|a)(?: href=\"[^\"]*\")?>", "", text))
+
+
 def press_button(client, reply, label, query_id="query"):
     button = next(
         button for row in reply["reply_markup"]["inline_keyboard"] for button in row if button["text"] == label
@@ -429,7 +434,12 @@ def press_button(client, reply, label, query_id="query"):
     if reply.get("parse_mode") == "HTML":
         heading = text.splitlines()[0].removeprefix("<b>").removesuffix("</b>")
         entities = [{"type": "bold", "offset": 0, "length": len(heading.encode("utf-16-le")) // 2}]
-        text = unescape(re.sub(r"</?(?:b|code)>", "", text))
+        if report := re.search(r"<pre>(.*?)</pre>", text, flags=re.DOTALL):
+            entities.append({
+                "type": "pre", "offset": units(strip_reply_tags(text[:report.start()])),
+                "length": units(unescape(report[1])),
+            })
+        text = strip_reply_tags(text)
     response = client.post(WEBHOOK, headers={SECRET_HEADER: SECRET}, json={
         "callback_query": {
             "id": query_id,
@@ -451,7 +461,7 @@ def test_tip_buttons_edit_the_same_message_with_web_guidance(telegram):
     message = "Act now! Send your login code."
     web_result = client.post("/check", json={"message": message}).json()
     initial = deliver_reply(client, text=message)
-    summary = unescape(re.sub(r"</?(?:b|code)>", "", initial["text"]))
+    summary = strip_reply_tags(initial["text"])
     steps = press_button(client, initial, "What to do")
     assert (steps["method"], steps["chat_id"], steps["message_id"]) == ("editMessageText", CHAT_ID, 37)
     assert steps["text"].startswith(summary + "\n\nWhat to do\n")
@@ -464,10 +474,10 @@ def test_tip_buttons_edit_the_same_message_with_web_guidance(telegram):
     aftermath = press_button(client, steps, "I already clicked or paid")
     assert aftermath["text"].startswith(summary + "\n\nI already clicked or paid\n")
     assert all(step in aftermath["text"] for step in web_result["aftermath"])
-    assert len(aftermath["entities"]) == 2
+    assert len(aftermath["entities"]) == 3
     closed = press_button(client, aftermath, "Close tips")
     assert closed["text"] == summary
-    assert len(closed["entities"]) == 1
+    assert len(closed["entities"]) == 2
     provider.assert_awaited_once_with(message)
 
 
@@ -480,7 +490,8 @@ def test_vote_edits_keyboard_and_records_only_verdict_and_vote(telegram, caplog,
     for query_id in ("first", "retry"):
         edit = press_button(client, initial, label, query_id=query_id)
         assert (edit["method"], edit["chat_id"], edit["message_id"]) == ("editMessageReplyMarkup", CHAT_ID, 37)
-        assert len(edit["reply_markup"]["inline_keyboard"]) == 2
+        buttons = [button["text"] for row in edit["reply_markup"]["inline_keyboard"] for button in row]
+        assert buttons == ["What to do", "I already clicked or paid", "Yes, share message", "Copy report"]
         bot.telegram_request.assert_called_with("test-bot-token", "answerCallbackQuery", {
             "callback_query_id": query_id, "text": "Thanks for your feedback.",
         })
@@ -491,6 +502,56 @@ def test_vote_edits_keyboard_and_records_only_verdict_and_vote(telegram, caplog,
         assert db.execute("SELECT verdict, vote FROM telegram_votes").fetchall() == [("likely_scam", vote)]
     assert b"19275" not in path.read_bytes()
     assert "19275" not in caplog.text
+    assert not client.app.state.feedback.path.exists()
+
+
+def test_telegram_share_is_separate_and_anonymous(telegram, caplog):
+    client, _ = telegram
+    message = "Go to https://paypa1.com/. Call +31 (0)6 12 34 56 78 or email person+test@example.nl."
+    initial = deliver_reply(client, text=message)
+    assert "Share this message anonymously to improve the checker?" in initial["text"]
+    assert "https://www.fraudehelpdesk.nl/fraude-melden/" in initial["text"]
+    assert "https://www.politie.nl/aangifte-of-melding-doen/overzicht.html" in initial["text"]
+    vote = press_button(client, initial, "👎 Wrong")
+    assert not client.app.state.feedback.path.exists()
+    voted = {**initial, "reply_markup": vote["reply_markup"]}
+    copy = next(button for row in voted["reply_markup"]["inline_keyboard"] for button in row if "copy_text" in button)
+    assert copy["copy_text"]["text"].startswith("I received a message")
+    assert "paypa1" not in copy["copy_text"]["text"]
+    share = press_button(client, voted, "Yes, share message")
+    assert share["method"] == "editMessageReplyMarkup"
+    assert press_button(client, voted, "Yes, share message")["method"] == "answerCallbackQuery"
+    with closing(sqlite3.connect(client.app.state.feedback.path)) as db:
+        assert db.execute("SELECT message, verdict, vote, language FROM shared_feedback").fetchall() == [
+            ("Go to https://paypa1.com/. Call [phone] or email [email].", "likely_scam", "wrong", "en"),
+        ]
+    assert b"person+test" not in client.app.state.feedback.path.read_bytes()
+    assert "person+test" not in caplog.text
+
+
+def test_telegram_group_has_no_offer_and_dutch_report_is_localized(telegram):
+    client, _ = telegram
+    initial = deliver_reply(
+        client, chat_type="group",
+        text="Antwoord in het Nederlands: Uw pakket blijft liggen. Betaal via https://paypa1.com/.",
+    )
+    assert "Meld deze oplichting" in initial["text"]
+    assert "Bel je bank via het nummer op je bankpas." in initial["text"]
+    assert "Dit bericht anoniem delen" not in initial["text"]
+    vote = press_button(client, initial, "👍 Klopt")
+    assert [button["text"] for row in vote["reply_markup"]["inline_keyboard"] for button in row] == [
+        "Wat kun je doen?", "Ik heb al geklikt of betaald", "Melding kopiëren",
+    ]
+
+
+def test_telegram_expired_offer_keeps_the_vote_without_enabling_sharing(telegram, monkeypatch):
+    client, _ = telegram
+    monkeypatch.setattr(feedback, "FEEDBACK_TTL", 0)
+    initial = deliver_reply(client, text="Dinner is at seven.")
+    vote = press_button(client, initial, "👍 Right")
+    assert vote["method"] == "editMessageReplyMarkup"
+    assert len(vote["reply_markup"]["inline_keyboard"]) == 2
+    assert not client.app.state.feedback.path.exists()
 
 
 def test_vote_can_be_retried_after_storage_failure(telegram, monkeypatch, caplog):

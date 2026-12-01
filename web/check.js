@@ -345,6 +345,104 @@ function renderList(id, lines) {
   byId(id).replaceChildren(...items);
 }
 
+let currentFeedback = null;
+const feedbackButtons = [byId("vote-right"), byId("vote-wrong")];
+const feedbackShare = byId("feedback-share");
+
+function showReport(report) {
+  const section = byId("report");
+  section.hidden = !report;
+  section.open = false;
+  byId("report-text").value = report?.text ?? "";
+  byId("report-status").textContent = "";
+  byId("report-links").replaceChildren();
+  if (!report) return;
+  byId("report-heading").textContent = report.title;
+  byId("report-places").textContent = report.places;
+  byId("copy-report").textContent = resultText("Copy report");
+  for (const { label, url } of report.links) {
+    const item = document.createElement("li");
+    const link = document.createElement("a");
+    link.href = url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = label;
+    item.append(link);
+    byId("report-links").append(item);
+  }
+  const item = document.createElement("li");
+  item.textContent = report.bank;
+  byId("report-links").append(item);
+}
+
+byId("copy-report").addEventListener("click", async () => {
+  const current = currentFeedback;
+  const field = byId("report-text");
+  try {
+    await navigator.clipboard.writeText(field.value);
+    if (current === currentFeedback) byId("report-status").textContent = resultText("Report copied.");
+  } catch {
+    if (current !== currentFeedback) return;
+    field.focus();
+    field.select();
+    byId("report-status").textContent = resultText("Select and copy the report text.");
+  }
+});
+
+function showFeedback(message, verdict, language) {
+  currentFeedback = { message, verdict, language };
+  byId("feedback-heading").textContent = resultText("Was this result right?");
+  byId("feedback-prompt").textContent = resultText("Share this message anonymously to improve the checker?");
+  byId("feedback-privacy").textContent = resultText(
+    "We remove phone numbers and emails before saving the text. Other private details may remain. Share only if you’re comfortable."
+  );
+  feedbackButtons[0].textContent = resultText("👍 Right");
+  feedbackButtons[1].textContent = resultText("👎 Wrong");
+  feedbackShare.checked = false;
+  setFeedbackBusy(false);
+  byId("feedback-options").hidden = false;
+  byId("feedback-status").textContent = "";
+}
+
+function setFeedbackBusy(busy) {
+  feedbackShare.disabled = busy;
+  for (const button of feedbackButtons) button.disabled = busy;
+}
+
+async function submitFeedback(vote) {
+  const current = currentFeedback;
+  if (!current || feedbackShare.disabled) return;
+  const share = feedbackShare.checked;
+  const { verdict, language, message } = current;
+  setFeedbackBusy(true);
+  byId("feedback-status").textContent = "";
+  try {
+    current.submission ??= Array.from(crypto.getRandomValues(new Uint32Array(4)), (word) =>
+      word.toString(16).padStart(8, "0")
+    ).join("");
+    const response = await fetch("/feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ submission: current.submission, verdict, language, vote, share, ...(share ? { message } : {}) }),
+    });
+    if (!response.ok) throw new Error("Feedback failed");
+    const { shared } = await response.json();
+    if (current !== currentFeedback) return;
+    byId("feedback-options").hidden = true;
+    byId("feedback-status").textContent = resultText(
+      shared ? "Thanks. Your message was shared without phone numbers or emails." : "Thanks for your feedback."
+    );
+    delete current.message;
+  } catch {
+    if (current !== currentFeedback) return;
+    setFeedbackBusy(false);
+    byId("feedback-status").textContent = resultText("Couldn't save your feedback. Try again.");
+  }
+}
+
+feedbackButtons[0].addEventListener("click", () => submitFeedback("right"));
+feedbackButtons[1].addEventListener("click", () => submitFeedback("wrong"));
+
 function showResult(message, data, fromScreenshot) {
   const heading = byId("verdict");
   const { label: englishLabel, icon } = verdicts[data.verdict];
@@ -388,6 +486,8 @@ function showResult(message, data, fromScreenshot) {
   renderList("aftermath", data.aftermath);
   byId("advice").open = true;
   byId("recovery").open = data.verdict !== "likely_safe";
+  showReport(data.report);
+  showFeedback(message, data.verdict, conversationLanguage);
   shareSummary = [
     resultText("Second Look result") + ": " + label,
     resultText("Scam risk score") + ": " + score + "/100",
@@ -475,6 +575,8 @@ form.addEventListener("submit", async (event) => {
   const file = screenshot;
   const status = byId("status");
   result.hidden = true;
+  currentFeedback = null;
+  showReport(null);
   shareSummary = "";
   byId("preview").replaceChildren();
   byId("clues").replaceChildren();

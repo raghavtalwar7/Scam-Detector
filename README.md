@@ -30,7 +30,15 @@ Open `http://127.0.0.1:8000/` in your browser.
 
 ## Reply languages
 
-Web results and Telegram scam-check replies support English, Spanish, French, German, Portuguese, and Hindi. For a different reply language, put a request such as “Please reply in French:” before the message or on its own line. The web tab or Telegram chat uses the previous reply language when the latest message is unclear, and starts in English when there is no previous reply. For Hindi, type “हिंदी में जवाब दें:” or use the web API’s `reply_language` code `hi`.
+Web results and Telegram scam-check replies support English, Spanish, French, German, Portuguese, Hindi, and Dutch. For a different reply language, put a request such as “Please reply in French:” before the message or on its own line. The web tab or Telegram chat uses the previous reply language when the latest message is unclear, and starts in English when there is no previous reply. For Dutch, type “Antwoord in het Nederlands:” or use the web API’s `reply_language` code `nl`.
+
+Likely scams and suspicious results include a short copyable report and Dutch reporting options. [Fraudehelpdesk](https://www.fraudehelpdesk.nl/fraude-melden/) · [Dutch police forms](https://www.politie.nl/aangifte-of-melding-doen/overzicht.html) · [How to call your bank safely](https://www.veiligbankieren.nl/actueel/spoofing-oplichter-belt-of-stuurt-sms-vanaf-vals-telefoonnummer/)
+
+### Privacy and feedback
+
+Second Look keeps message text out of its logs. An AI service may receive your text or image to check it. Public links may be checked with a safety service, and their domain names may be sent to a public registry. Telegram keeps its own chat history.
+
+A Right or Wrong vote saves the verdict and vote. To share the message as well, tick the optional box before voting on the web or tap **Yes, share message** after voting in a private Telegram chat. The bot holds a scrubbed copy in memory for up to 10 minutes to offer that choice. With your permission, Second Look saves the scrubbed text in a separate feedback table with the verdict, vote, and reply language. It removes phone numbers and emails and leaves out account and chat details. Other private details can remain, so remove them before checking if you plan to share. For a screenshot, only the extracted text can be shared as feedback.
 
 ## Check a screenshot
 
@@ -56,6 +64,7 @@ FastAPI serves the page at `/`, its CSS and JavaScript under `/static/`, and the
 | `GEMINI_API_KEY` | Set this in Render to enable Gemini analysis with a free-tier API key. |
 | `GROQ_API_KEY` | Set a Groq free-tier API key to enable Groq. With Gemini selected, Groq takes over if Gemini is unavailable or returns an unusable assessment. |
 | `LLM_PROVIDER` | Defaults to `gemini`, which tries Gemini then Groq when both keys are set. Set `groq` to use Groq directly. |
+| `FEEDBACK_DB_PATH` | Optionally sets a writable SQLite path for web votes and opted-in examples. Defaults to `feedback.sqlite3`. |
 
 ## Connect a Telegram bot
 
@@ -69,4 +78,4 @@ FastAPI serves the page at `/`, its CSS and JavaScript under `/static/`, and the
 2. Ask that person to open their own private chat with the bot and type `/link <code>`. Each chat can be part of one guardian link at a time.
 3. When the bot marks a message as a likely scam, it alerts your guardian with your Telegram first name and the scam type. The alert leaves out the submitted message. Either person can send `/unlink` to remove the link. You can also use `/unlink` to cancel an unused code.
 
-The guardian table stores chat IDs and pending link codes in `guardians.sqlite3`. The feedback table stores the verdict and vote. Set `GUARDIAN_DB_PATH` to use another writable location. On Render's Free plan, a redeploy or restart can erase guardian links and votes. [Render Free plan limits](https://render.com/docs/free)
+The guardian table stores chat IDs and pending link codes in `guardians.sqlite3`. That database also contains a separate table for Telegram verdict votes. Set `GUARDIAN_DB_PATH` to use another writable location. Render's Free plan can erase both local databases on a restart or redeploy. [Render Free plan limits](https://render.com/docs/free)

@@ -71,7 +71,7 @@ def test_family_scam_grounds_highlights_and_caches_assessment(client_and_provide
     data = response.json()
     assert set(data) == {
         "verdict", "score", "analysis_source", "llm_status", "tactics", "evidence", "next_steps", "aftermath",
-        "language", "labels",
+        "language", "labels", "report",
     }
     assert (data["analysis_source"], data["llm_status"]) == ("llm", "used")
     assert (data["verdict"], data["score"]) == ("likely_scam", 0.80)

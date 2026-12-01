@@ -110,3 +110,9 @@ The numbers below are one-based CSV record numbers after the upstream header, in
 21410, 5824, 8849, 5127, 24706, 11348, 13267, 21695, 16532, 21215, 6999, 3381, 22362, 21401,
 1699, 24643, 3352, 13929, 12809, 25676, 11916
 ```
+
+## Opt-in feedback
+
+Run `python scripts/export_feedback_to_eval.py` from the repository root to write `eval/private/feedback-review.csv`. Use `--db` and `--out` for custom paths. The export only reads the opted-in table. It marks every row `source=user-feedback` and `label=needs_review` and includes the original verdict, vote, and reply language for review.
+
+Keep the database and CSV private. Review each example for remaining personal details and assign a verified `scam` or `legitimate` label before using it. The evaluator rejects unreviewed labels and reports reviewed feedback separately from public and synthetic sources. Use rules-only mode when working with private feedback to keep the text local.
