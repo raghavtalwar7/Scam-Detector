@@ -92,7 +92,9 @@ ADVANCE_FEE = re.compile(
     re.IGNORECASE,
 )
 GUARANTEED_RETURN = re.compile(
-    r"\b(?:guaranteed (?:returns?|profits?|gains?)|(?:returns?|profits?|gains?)"
+    r"\b(?:(?P<negated>no(?:\s+such\s+thing\s+as|\s+promise\s+of)?"
+    r"|(?:not|never|cannot|\w+n['’]t)(?:\s+(?:offer|promise|claim))?)(?:\s+any)?\s+)?"
+    r"(?P<promise>guaranteed (?:returns?|profits?|gains?)|(?:returns?|profits?|gains?)"
     r" (?:are|is) guaranteed|(?:we['’]ll|we will|we can) (?:double|triple) (?:it|your money))\b",
     re.IGNORECASE,
 )
@@ -169,12 +171,15 @@ def corroborating_findings(message: str) -> list[Finding]:
             Tactic(name="payment_request", quote=payment[0], why=why),
         ))
     if financial and (payment or len(text_parts) > 1 or SUPPLIED_ROUTE.search(message)):
-        promise = next((match for text in text_parts if (match := GUARANTEED_RETURN.search(text))), None)
+        promise = next((
+            match["promise"] for text in text_parts for match in GUARANTEED_RETURN.finditer(text)
+            if not match["negated"]
+        ), None)
         if promise:
             why = "The sender promises certain profits and gives you a way to take up the offer."
             findings.append((
                 Evidence(check="guaranteed_return", detail=why), STRONG_SIGNAL_WEIGHT,
-                Tactic(name="reward", quote=promise[0], why=why),
+                Tactic(name="reward", quote=promise, why=why),
             ))
     return findings
 

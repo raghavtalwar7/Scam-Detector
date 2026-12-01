@@ -78,6 +78,8 @@ def test_family_scam_grounds_highlights_and_caches_assessment(client_and_provide
     ("Hi Dad, can you wire the money to my friend's account?", "diverted_payment", "friend's account"),
     ("Your withdrawal is on hold. Send the release fee to clear it.", "advance_fee", "Send the release fee"),
     ("Guaranteed returns if you join at https://offer.example/.", "guaranteed_return", "Guaranteed returns"),
+    ("Other funds have no guaranteed returns. We will double your money if you join at https://offer.example/.",
+     "guaranteed_return", "We will double your money"),
 ])
 def test_local_findings_corroborate_a_model_warning(client_and_provider, message, check, evidence_quote):
     client, provider = client_and_provider
@@ -96,6 +98,9 @@ def test_local_findings_corroborate_a_model_warning(client_and_provider, message
     "Wallet security reminder. Never share your seed phrase with anyone.",
     "Exchange login code 123456. Do not share your login code with anyone.",
     "Guaranteed returns are a common warning sign in investments.",
+    "Investment safety reminder: there are no guaranteed returns. Read the risks at https://guide.example/.",
+    "No profits are guaranteed. See https://fund.example/ for the risk disclosure.",
+    "Our fund doesn't promise guaranteed returns. Read the disclosure at https://fund.example/.",
     "Use our fund dashboard to read about withdrawal fees. Pay the invoice as usual.",
 ])
 def test_context_without_a_corroborating_request_stays_suspicious(client_and_provider, message):
