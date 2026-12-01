@@ -19,6 +19,12 @@ jobs:
     permissions:
       contents: read
       issues: write
+      pull-requests: read
+    outputs:
+      base: ${{ steps.report.outputs.base }}
+      week: ${{ steps.report.outputs.week }}
+      report-url: ${{ steps.publish.outputs.url }}
+      dropped: ${{ steps.triage.outputs.dropped }}
     env:
       BASE_BRANCH: ${{ github.event.repository.default_branch }}
       GH_REPO: ${{ github.repository }}
@@ -37,6 +43,7 @@ jobs:
           branch="automation/weekly-phishing-$week"
           report="$REPORTS/$week.md"
           printf 'WEEK=%s\nREPORT=%s\nREPORT_BRANCH=%s\n' "$week" "$report" "$branch" >> "$GITHUB_ENV"
+          printf 'base=%s\nweek=%s\n' "$(git rev-parse HEAD)" "$week" >> "$GITHUB_OUTPUT"
           if [[ -f "$report" ]]; then
             echo 'state=merged' >> "$GITHUB_OUTPUT"
           elif git ls-remote --exit-code --heads origin "refs/heads/$branch" >/dev/null; then
@@ -105,3 +112,229 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPORT_URL: ${{ steps.publish.outputs.url }}
         run: python -m eval.weekly alert "$WEEK" "$REPORTS" "$REPORT_URL"
+
+      - name: Check whether to triage this week's report
+        id: triage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CODEX_AUTH_JSON: ${{ secrets.CODEX_AUTH_JSON }}
+        shell: bash
+        run: |
+          if [[ -z "$CODEX_AUTH_JSON" ]]; then
+            echo "Codex triage skipped because CODEX_AUTH_JSON is missing." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          unset CODEX_AUTH_JSON
+          summary=$(python -m eval.triage compare "$REPORTS" "$WEEK")
+          if [[ -z "$summary" ]]; then
+            echo "Codex triage skipped because there was no comparable precision or recall drop."
+            exit 0
+          fi
+          existing=$(gh pr list --head "automation/codex-eval-$WEEK" --base "$BASE_BRANCH" \
+            --state all --limit 1 --json url --jq '.[0].url // empty')
+          if [[ -n "$existing" ]]; then
+            echo "Codex triage already opened $existing."
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/triage-input"
+          cp -- "$REPORT" "$RUNNER_TEMP/triage-input/"
+          printf '%s\n' "$summary" > "$RUNNER_TEMP/triage-input/regression.txt"
+          dropped=$(cut -d ' ' -f 1 <<< "$summary" | paste -sd ' ' -)
+          printf 'dropped=%s\n' "$dropped" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v6
+        if: steps.triage.outputs.dropped != ''
+        with:
+          name: codex-eval-input
+          path: ${{ runner.temp }}/triage-input/
+          retention-days: 7
+          overwrite: true
+
+  propose:
+    needs: evaluate
+    if: needs.evaluate.outputs.dropped != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      patch: ${{ steps.patch.outputs.patch }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.evaluate.outputs.base }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: codex-eval-input
+          path: triage-input
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install Codex CLI
+        run: npm install --global @openai/codex@0.172.0
+      - name: Run Codex with ChatGPT account auth
+        env:
+          CODEX_AUTH_JSON: ${{ secrets.CODEX_AUTH_JSON }}
+        shell: bash
+        run: |
+          umask 077
+          triage_auth_dir=$(mktemp -d "$RUNNER_TEMP/codex-auth.XXXXXXXX")
+          codex_package="$(npm root --global)/@openai/codex"
+          codex_bin="$codex_package/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex"
+          test -x "$codex_bin"
+          trap 'rm -rf -- "$triage_auth_dir"' EXIT
+          printf '%s' "$CODEX_AUTH_JSON" > "$triage_auth_dir/auth.json"
+          unset CODEX_AUTH_JSON
+          if ! jq -e '.auth_mode == "chatgpt" and ((.tokens.refresh_token // "") | length > 0)' \
+            "$triage_auth_dir/auth.json" >/dev/null 2>&1; then
+            echo "::error::CODEX_AUTH_JSON must contain managed ChatGPT auth with a refresh token."
+            exit 1
+          fi
+          cat > "$triage_auth_dir/config.toml" <<TOML
+          cli_auth_credentials_store = "file"
+          forced_login_method = "chatgpt"
+          approval_policy = "never"
+          allow_login_shell = false
+          web_search = "disabled"
+          default_permissions = "triage"
+
+          [shell_environment_policy]
+          inherit = "none"
+
+          [permissions.triage.network]
+          enabled = false
+
+          [permissions.triage.filesystem]
+          ":minimal" = "read"
+          "$codex_bin" = "read"
+          "$triage_auth_dir" = "deny"
+
+          [permissions.triage.filesystem.":workspace_roots"]
+          "." = "read"
+          "app/detector" = "write"
+          TOML
+          if ! CODEX_HOME="$triage_auth_dir" "$codex_bin" exec --ephemeral --ignore-rules --strict-config - \
+            < .github/codex/eval-triage.md > "$triage_auth_dir/run.log" 2>&1; then
+            echo "::error::Codex triage failed. Check the credential, available Codex usage, and runner sandbox."
+            exit 1
+          fi
+      - name: Export the proposed patch
+        id: patch
+        shell: bash
+        run: |
+          patch="$RUNNER_TEMP/detector.patch"
+          git diff --binary HEAD > "$patch"
+          if [[ -s "$patch" ]]; then
+            echo 'patch=true' >> "$GITHUB_OUTPUT"
+          else
+            echo "Codex returned no detector change."
+          fi
+      - uses: actions/upload-artifact@v6
+        if: steps.patch.outputs.patch == 'true'
+        with:
+          name: codex-eval-patch
+          path: ${{ runner.temp }}/detector.patch
+          retention-days: 7
+          overwrite: true
+
+  verify:
+    needs: [evaluate, propose]
+    if: needs.propose.outputs.patch == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.evaluate.outputs.base }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: codex-eval-patch
+          path: ${{ runner.temp }}/proposal
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt ruff pytest
+      - name: Enforce patch scope and verify tests and eval
+        env:
+          DROPPED: ${{ needs.evaluate.outputs.dropped }}
+        shell: bash
+        run: |
+          work=$(mktemp -d)
+          python eval/run_eval.py --mode rules --limit 100 --cache "$work/cache.db" --out "$work/before.md"
+          python scripts/apply_eval_patch.py "$RUNNER_TEMP/proposal/detector.patch"
+          ruff check .
+          pytest -q
+          python eval/run_eval.py --mode rules --limit 100 --cache "$work/cache.db" --out "$work/after.md"
+          read -ra metrics <<< "$DROPPED"
+          python -m eval.triage verify "$work/before.md" "$work/after.md" "${metrics[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  publish-triage:
+    needs: [evaluate, verify]
+    if: needs.verify.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      GH_REPO: ${{ github.repository }}
+      BASE_BRANCH: ${{ github.event.repository.default_branch }}
+      TRIAGE_BRANCH: automation/codex-eval-${{ needs.evaluate.outputs.week }}
+      WEEK: ${{ needs.evaluate.outputs.week }}
+      REPORT_URL: ${{ needs.evaluate.outputs.report-url }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.evaluate.outputs.base }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: codex-eval-patch
+          path: ${{ runner.temp }}/proposal
+      - uses: actions/download-artifact@v7
+        with:
+          name: codex-eval-input
+          path: ${{ runner.temp }}/triage-input
+      - name: Stage the verified patch
+        run: python3 scripts/apply_eval_patch.py "$RUNNER_TEMP/proposal/detector.patch"
+      - name: Open a draft PR for human review
+        env:
+          GH_TOKEN: ${{ secrets.AUTOMERGE_TOKEN }}
+        shell: bash
+        run: |
+          existing=$(gh pr list --head "$TRIAGE_BRANCH" --base "$BASE_BRANCH" \
+            --state all --limit 1 --json url --jq '.[0].url // empty')
+          if [[ -n "$existing" ]]; then
+            echo "Codex triage already opened $existing."
+            exit 0
+          fi
+          if git ls-remote --exit-code --heads origin "refs/heads/$TRIAGE_BRANCH" >/dev/null; then
+            git fetch --no-tags origin "refs/heads/$TRIAGE_BRANCH"
+            if [[ "$(git rev-parse 'FETCH_HEAD^')" != "$(git rev-parse HEAD)" ||
+                  "$(git rev-parse 'FETCH_HEAD^{tree}')" != "$(git write-tree)" ]]; then
+              echo "::error::The triage branch already exists with a different patch. Review it before retrying."
+              exit 1
+            fi
+          else
+            status=$?
+            [[ "$status" == 2 ]] || exit "$status"
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "[Automate] Propose detector fix for $WEEK"
+            gh auth setup-git
+            git push origin "HEAD:refs/heads/$TRIAGE_BRANCH"
+          fi
+          body="$RUNNER_TEMP/triage-pr.md"
+          {
+            echo "Automate stage. Codex proposed this detector patch after a weekly strict-metric regression."
+            printf '\n[Weekly eval report](%s)\n\n' "$REPORT_URL"
+            cat "$RUNNER_TEMP/triage-input/regression.txt"
+            printf '\nVerification passed for Ruff, pytest, and the 100-row rules-only evaluation.\n'
+            printf 'The patch improved every regressed metric without reducing either strict metric.\n'
+          } > "$body"
+          gh pr create --draft --head "$TRIAGE_BRANCH" --base "$BASE_BRANCH" \
+            --title "[Automate] Triage weekly eval regression for $WEEK" --body-file "$body"
