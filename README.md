@@ -30,7 +30,7 @@ Open `http://127.0.0.1:8000/` in your browser.
 
 ## Reply languages
 
-Web results and Telegram scam-check replies support English, Spanish, French, German, and Portuguese. For a different reply language, put a request such as “Please reply in French:” before the message or on its own line. The web tab or Telegram chat uses the previous reply language when the latest message is unclear, and starts in English when there is no previous reply. The web API also accepts a `reply_language` code such as `fr`.
+Web results and Telegram scam-check replies support English, Spanish, French, German, Portuguese, and Hindi. For a different reply language, put a request such as “Please reply in French:” before the message or on its own line. The web tab or Telegram chat uses the previous reply language when the latest message is unclear, and starts in English when there is no previous reply. For Hindi, type “हिंदी में जवाब दें:” or use the web API’s `reply_language` code `hi`.
 
 ## Check a screenshot
 

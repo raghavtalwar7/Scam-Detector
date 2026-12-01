@@ -31,20 +31,23 @@ URGENCY = re.compile(
 )
 # Match common direct requests in each supported language with the same weights.
 LOCAL_PAYMENT = re.compile(
-    r"(?:^|[.!?;:\n])\s*(?:(?:por favor|bitte)\s*,?\s*)?"
-    r"(?P<request>(?:pag(?:a|ue|uen) (?:la|el|una|un|a|o|uma|um) (?:tasa|factura|depósito|tarifa|taxa|fatura)"
+    r"(?:^|[.!?;:।\n])\s*(?:(?:por favor|bitte|कृपया)\s*,?\s*)?"
+    r"(?:(?:तुरंत|तत्काल|अभी)\s+)?(?P<request>(?:pag(?:a|ue|uen) (?:la|el|una|un|a|o|uma|um) (?:tasa|factura|depósito|tarifa|taxa|fatura)"
     r"|payez (?:les|des|la|une|le|un) (?:frais|facture|dépôt|acompte)"
-    r"|zahlen sie (?:die|eine|den|einen) (?:gebühr|rechnung|anzahlung|betrag)))\b",
+    r"|zahlen sie (?:die|eine|den|einen) (?:gebühr|rechnung|anzahlung|betrag))\b"
+    r"|(?:शुल्क|बिल|जमा राशि) (?:(?:का )?भुगतान करें|चुकाएँ|चुकाएं))(?![\w\u0900-\u0963])",
     re.IGNORECASE,
 )
 LOCAL_URGENCY = re.compile(
     r"\b(?:de inmediato|ahora mismo|último aviso|en (?:menos de )?\d+ (?:minutos?|horas?|días?)"
     r"|immédiatement|tout de suite|dernier avis|dans les \d+ (?:minutes?|heures?|jours?)"
     r"|sofort|letzte mahnung|innerhalb von \d+ (?:minuten?|stunden?|tagen?)"
-    r"|imediatamente|agora mesmo|último aviso|em até \d+ (?:minutos?|horas?|dias?))\b",
+    r"|imediatamente|agora mesmo|último aviso|em até \d+ (?:minutos?|horas?|dias?))\b"
+    r"|(?<![\w\u0900-\u0963])(?:तुरंत|तत्काल|अभी|आखिरी चेतावनी|\d+ (?:मिनट|घंटे|दिन) के भीतर)"
+    r"(?![\w\u0900-\u0963])",
     re.IGNORECASE,
 )
-PARCEL = re.compile(r"\b(?:parcel|redelivery|paquete|colis|paket|encomenda)\b", re.IGNORECASE)
+PARCEL = re.compile(r"\b(?:parcel|redelivery|paquete|colis|paket|encomenda|पार्सल)\b", re.IGNORECASE)
 SUPPLIED_ROUTE = re.compile(
     r"\b(?:click|tap|follow|open|use|visit|go to|call|dial|ring|contact|reply|text|log[ -]?in|sign[ -]?in)\b"
     rf"[^.!?\n]{{0,42}}?(?:{URL.pattern}|\b(?:this|following) (?:link|number)\b"

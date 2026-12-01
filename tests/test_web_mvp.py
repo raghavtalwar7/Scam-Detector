@@ -491,8 +491,61 @@ def test_equivalent_multilingual_payment_rules_have_equal_risk(client_and_provid
         "Payez la facture immédiatement.",
         "Zahlen Sie die Rechnung sofort.",
         "Pague a fatura imediatamente.",
+        "कृपया तुरंत बिल का भुगतान करें।",
     )]
 
-    assert [result["language"] for result in results] == ["en", "es", "fr", "de", "pt"]
+    assert [result["language"] for result in results] == ["en", "es", "fr", "de", "pt", "hi"]
     assert {(result["verdict"], result["score"]) for result in results} == {("suspicious", 0.40)}
     assert all(result["analysis_source"] == "rules_only" for result in results)
+
+
+def test_hindi_result_keeps_exact_quotes_and_domain_spelling(client_and_provider):
+    client, provider = client_and_provider
+    provider.side_effect = RateLimited
+    message = "कृपया तुरंत शुल्क का भुगतान करें। https://PayPa1.com/fees"
+
+    response = client.post("/check", json={"message": message})
+
+    assert response.status_code == 200
+    result = response.json()
+    assert (result["language"], result["verdict"], result["score"]) == ("hi", "likely_scam", 0.80)
+    assert result["labels"]["Likely a scam"] == "संभावित धोखाधड़ी"
+    assert result["evidence"][0]["detail"] == "PayPa1.com का नाम paypal.com जैसा दिखता है।"
+    assert [tactic["quote"] for tactic in result["tactics"]] == ["तुरंत", "शुल्क का भुगतान करें", "PayPa1.com"]
+    assert result["next_steps"][0].startswith("जवाब देने")
+    assert result["aftermath"][0].startswith("अगर आपने")
+
+
+@pytest.mark.parametrize("message", [
+    "Please reply in Hindi: Pay the invoice immediately.",
+    "हिंदी में जवाब दें: Pay the invoice immediately.",
+    "Pay the invoice immediately. Hindi mein jawab dein.",
+    "क्या यह धोखा है? Pay the invoice immediately.",
+])
+def test_explicit_and_mixed_hindi_requests(client_and_provider, message):
+    client, provider = client_and_provider
+    provider.return_value = assessment("likely_safe")
+    result = client.post("/check", json={"message": message, "conversation_language": "en"}).json()
+
+    assert (result["language"], result["verdict"], result["score"]) == ("hi", "suspicious", 0.40)
+    assert [tactic["quote"] for tactic in result["tactics"]] == ["Pay the invoice", "immediately"]
+
+
+def test_hindi_routing_tactic_uses_existing_corroboration(client_and_provider):
+    client, provider = client_and_provider
+    provider.return_value = assessment("likely_scam", [
+        {"name": "reward", "quote": "आपने इनाम जीता है"},
+        {"name": "channel_switch", "quote": "यहाँ क्लिक करें"},
+    ])
+    result = client.post("/check", json={"message": "आपने इनाम जीता है। यहाँ क्लिक करें।"}).json()
+
+    assert (result["language"], result["verdict"], result["score"]) == ("hi", "likely_scam", 0.80)
+    assert result["tactics"][1]["quote"] == "यहाँ क्लिक करें"
+
+
+def test_devanagari_digits_use_conversation_language(client_and_provider):
+    client, provider = client_and_provider
+    provider.return_value = assessment("likely_safe")
+    result = client.post("/check", json={"message": "१२३४५६७८", "conversation_language": "fr"}).json()
+
+    assert result["language"] == "fr"
