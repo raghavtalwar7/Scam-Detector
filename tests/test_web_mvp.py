@@ -79,6 +79,8 @@ def test_family_scam_grounds_highlights_and_caches_assessment(client_and_provide
     ("Crypto support: send coins to this new address.", "diverted_payment", "new address"),
     ("Crypto support: send coins to these new addresses.", "diverted_payment", "new addresses"),
     ("Your withdrawal is on hold. Send the release fee to clear it.", "advance_fee", "Send the release fee"),
+    ("First send money to your own account. Your withdrawal is on hold. Send the release fee to clear it.",
+     "advance_fee", "Send the release fee"),
     ("Guaranteed returns if you join at https://offer.example/.", "guaranteed_return", "Guaranteed returns"),
     ("Other funds have no guaranteed returns. We will double your money if you join at https://offer.example/.",
      "guaranteed_return", "We will double your money"),

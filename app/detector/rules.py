@@ -169,21 +169,22 @@ def corroborating_findings(message: str) -> list[Finding]:
                 Evidence(check="secret_handoff", detail=why), STRONG_SIGNAL_WEIGHT,
                 Tactic(name="sensitive_information_request", quote=match[0], why=why),
             ))
-    payment = next(affirmative_matches(PAYMENT_ACTION, text_parts), None)
+    payments = [match[0] for match in affirmative_matches(PAYMENT_ACTION, text_parts)]
     destination = next((match for text in text_parts if (match := DIVERTED_PAYMENT.search(text))), None)
-    if payment and destination and (family or financial):
+    if payments and destination and (family or financial):
         why = "The sender asks you to pay using new or unusual payment details."
         findings.append((
             Evidence(check="diverted_payment", detail=why), STRONG_SIGNAL_WEIGHT,
             Tactic(name="channel_switch", quote=destination[0], why=why),
         ))
-    if payment and financial and ADVANCE_FEE.search(payment[0]):
+    advance_payment = next((payment for payment in payments if ADVANCE_FEE.search(payment)), None)
+    if advance_payment and financial:
         why = "The sender asks you to pay a fee to get money or take up an investment offer."
         findings.append((
             Evidence(check="advance_fee", detail=why), STRONG_SIGNAL_WEIGHT,
-            Tactic(name="payment_request", quote=payment[0], why=why),
+            Tactic(name="payment_request", quote=advance_payment, why=why),
         ))
-    if financial and (payment or len(text_parts) > 1 or SUPPLIED_ROUTE.search(message)):
+    if financial and (payments or len(text_parts) > 1 or SUPPLIED_ROUTE.search(message)):
         promise = next(affirmative_matches(GUARANTEED_RETURN, text_parts), None)
         if promise:
             why = "The sender promises certain profits and gives you a way to take up the offer."
