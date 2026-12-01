@@ -1,4 +1,5 @@
 import re
+from collections.abc import Iterator
 from urllib.parse import urlsplit
 
 from app.detector.contract import Evidence, Tactic
@@ -61,7 +62,12 @@ FINANCIAL_PRETEXT = re.compile(
     re.IGNORECASE,
 )
 EXCHANGE_PRETEXT = re.compile(r"\b(?:wallet|exchange|withdrawals?)\b", re.IGNORECASE)
-DIRECT_REQUEST = r"(?<!never )(?<!not )(?<!n['’]t )\b"
+# Consume the negation with the request, including common emphasis phrases.
+DIRECT_REQUEST = (
+    r"\b(?:(?P<negated>never|not|cannot|\w+n['’]t)\b"
+    r"(?:[\s,()–—-]+(?:ever|even|just|directly|under\s+any\s+circumstances|for\s+any\s+reason|at\s+any\s+time))*"
+    r"[\s,()–—-]+)?"
+)
 SECRET_REQUEST = re.compile(
     DIRECT_REQUEST
     + r"(?:enter|import|paste|type|submit|send|share|tell|give|provide|forward|read)\s+"
@@ -80,7 +86,7 @@ PAYMENT_ACTION = re.compile(
 )
 DIVERTED_PAYMENT = re.compile(
     r"\b(?:new|different|private|personal|(?:friend|organiser|organizer)['’]s) "
-    r"(?:accounts?|payees?|recipients?|wallets?|addresses?|names?)\b"
+    r"(?:accounts?|payees?|recipients?|wallets?|address(?:es)?|names?)\b"
     r"|\b(?:account|address)(?: (?:i|we)(?:['’]ll| will) (?:send|text|message)"
     r"| (?:in this chat|our support (?:team|message) provides))\b"
     r"|\b(?:different payee|(?:fee|payment) in gift cards)\b",
@@ -143,20 +149,27 @@ def text_findings(message: str) -> list[Finding]:
     return findings
 
 
+def affirmative_matches(pattern: re.Pattern[str], text_parts: list[str]) -> Iterator[re.Match[str]]:
+    for text in text_parts:
+        for match in pattern.finditer(text):
+            if not match["negated"]:
+                yield match
+
+
 def corroborating_findings(message: str) -> list[Finding]:
     text_parts = URL.split(message)
     family = any(FAMILY_CLAIM.search(text) for text in text_parts)
     exchange = any(EXCHANGE_PRETEXT.search(text) for text in text_parts)
     financial = any(FINANCIAL_PRETEXT.search(text) for text in text_parts)
     findings = []
-    for match in (match for text in text_parts for match in SECRET_REQUEST.finditer(text)):
+    for match in affirmative_matches(SECRET_REQUEST, text_parts):
         if match["wallet"] or (match["code"] and (family or exchange)) or (match["card"] and family):
             why = "The sender asks for private details that can give them access to money or an account."
             findings.append((
                 Evidence(check="secret_handoff", detail=why), STRONG_SIGNAL_WEIGHT,
                 Tactic(name="sensitive_information_request", quote=match[0], why=why),
             ))
-    payment = next((match for text in text_parts if (match := PAYMENT_ACTION.search(text))), None)
+    payment = next(affirmative_matches(PAYMENT_ACTION, text_parts), None)
     destination = next((match for text in text_parts if (match := DIVERTED_PAYMENT.search(text))), None)
     if payment and destination and (family or financial):
         why = "The sender asks you to pay using new or unusual payment details."
@@ -171,15 +184,12 @@ def corroborating_findings(message: str) -> list[Finding]:
             Tactic(name="payment_request", quote=payment[0], why=why),
         ))
     if financial and (payment or len(text_parts) > 1 or SUPPLIED_ROUTE.search(message)):
-        promise = next((
-            match["promise"] for text in text_parts for match in GUARANTEED_RETURN.finditer(text)
-            if not match["negated"]
-        ), None)
+        promise = next(affirmative_matches(GUARANTEED_RETURN, text_parts), None)
         if promise:
             why = "The sender promises certain profits and gives you a way to take up the offer."
             findings.append((
                 Evidence(check="guaranteed_return", detail=why), STRONG_SIGNAL_WEIGHT,
-                Tactic(name="reward", quote=promise, why=why),
+                Tactic(name="reward", quote=promise["promise"], why=why),
             ))
     return findings
 

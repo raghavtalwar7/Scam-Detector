@@ -76,6 +76,8 @@ def test_family_scam_grounds_highlights_and_caches_assessment(client_and_provide
     ("Exchange support here. Forward your login code to verify the transfer.", "secret_handoff",
      "Forward your login code"),
     ("Hi Dad, can you wire the money to my friend's account?", "diverted_payment", "friend's account"),
+    ("Crypto support: send coins to this new address.", "diverted_payment", "new address"),
+    ("Crypto support: send coins to these new addresses.", "diverted_payment", "new addresses"),
     ("Your withdrawal is on hold. Send the release fee to clear it.", "advance_fee", "Send the release fee"),
     ("Guaranteed returns if you join at https://offer.example/.", "guaranteed_return", "Guaranteed returns"),
     ("Other funds have no guaranteed returns. We will double your money if you join at https://offer.example/.",
@@ -96,6 +98,11 @@ def test_local_findings_corroborate_a_model_warning(client_and_provider, message
     "Hi Dad, my old phone broke. Please save my new number.",
     "Hi Mum, can you send the money for dinner to the usual account?",
     "Wallet security reminder. Never share your seed phrase with anyone.",
+    "Wallet safety reminder: Do not ever share your seed phrase with anyone.",
+    "Wallet safety reminder: Never, under any circumstances, share your seed phrase.",
+    "Exchange safety reminder: Don’t — for any reason — forward your verification code.",
+    "Investment safety reminder: Do not, at any time, send an advance fee.",
+    "Crypto safety reminder: Never, ever, send coins to a new address.",
     "Exchange login code 123456. Do not share your login code with anyone.",
     "Guaranteed returns are a common warning sign in investments.",
     "Investment safety reminder: there are no guaranteed returns. Read the risks at https://guide.example/.",
@@ -112,6 +119,21 @@ def test_context_without_a_corroborating_request_stays_suspicious(client_and_pro
     assert not {item["check"] for item in result["evidence"]} & {
         "secret_handoff", "diverted_payment", "advance_fee", "guaranteed_return",
     }
+
+
+def test_negated_request_does_not_hide_a_separate_request(client_and_provider):
+    client, provider = client_and_provider
+    message = (
+        "Wallet reminder: Never, ever, share your seed phrase. "
+        "Enter your recovery words at https://wallet.example/."
+    )
+    provider.return_value = assessment("suspicious", [{"name": "trust_building", "quote": "Wallet reminder"}])
+    result = client.post("/check", json={"message": message}).json()
+
+    assert (result["verdict"], result["score"]) == ("likely_scam", 0.80)
+    assert [item["quote"] for item in result["tactics"] if item["name"] == "sensitive_information_request"] == [
+        "Enter your recovery words",
+    ]
 
 
 @pytest.mark.parametrize("llm_status", ["used", "rate_limited"])
