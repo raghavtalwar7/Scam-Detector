@@ -1,3 +1,30 @@
+The model and effort are taken from the task header. The [missing-metadata audit](#missing-metadata-audit) documents entries whose task records give no model or effort.
+
+## Missing-metadata audit
+
+The 2 December 2026 audit found no task header that established either field for the entries below. The same label applies to both model and effort, including for the scheduled report.
+
+| Task | Model and effort | Evidence |
+| --- | --- | --- |
+| Accept Codex review summaries and resolve Codex threads | unknown (task run without header) | [PR #23](https://github.com/raghavtalwar7/Scam-Detector/pull/23) · [Task commit](https://github.com/raghavtalwar7/Scam-Detector/commit/13f1d3369) |
+| Fix lookalike domain matching in PR #25 | unknown (task run without header) | [PR #25](https://github.com/raghavtalwar7/Scam-Detector/pull/25) · [Task commit](https://github.com/raghavtalwar7/Scam-Detector/commit/cfa74ebf3) |
+| Address Gemini adapter coverage and URL retention findings | unknown (task run without header) | [PR #25](https://github.com/raghavtalwar7/Scam-Detector/pull/25) · [Task commit](https://github.com/raghavtalwar7/Scam-Detector/commit/3fcedd4c0) |
+| Link the live web app from the README | unknown (task run without header) | [PR #30](https://github.com/raghavtalwar7/Scam-Detector/pull/30) · [Task commit](https://github.com/raghavtalwar7/Scam-Detector/commit/80056d60d) |
+| Address the eval reliability PR findings | unknown (task run without header) | [PR #34](https://github.com/raghavtalwar7/Scam-Detector/pull/34) · [Task commit](https://github.com/raghavtalwar7/Scam-Detector/commit/10c82999b) |
+| Fix reward-rule findings in PR #35 | unknown (task run without header) | [PR #35](https://github.com/raghavtalwar7/Scam-Detector/pull/35) · [Task commit](https://github.com/raghavtalwar7/Scam-Detector/commit/5d407d18a) |
+| Fix the weekly report evidence log finding | unknown (task run without header) | [PR #36](https://github.com/raghavtalwar7/Scam-Detector/pull/36) · [Task commit](https://github.com/raghavtalwar7/Scam-Detector/commit/b74ae006d) |
+| Disclose weekly recall regressions in report PRs | unknown (task run without header) | [PR #36](https://github.com/raghavtalwar7/Scam-Detector/pull/36) · [Task commit](https://github.com/raghavtalwar7/Scam-Detector/commit/35e7dfb29) |
+| Publish weekly phishing evaluation | unknown (task run without header) | [PR #38](https://github.com/raghavtalwar7/Scam-Detector/pull/38) · [Task commit](https://github.com/raghavtalwar7/Scam-Detector/commit/803bbd651) |
+| Deduplicate overlapping screenshot transcription requests | unknown (task run without header) | [PR #44](https://github.com/raghavtalwar7/Scam-Detector/pull/44) · [Task commit](https://github.com/raghavtalwar7/Scam-Detector/commit/b6e132844) |
+| Resolve screenshot PR merge conflicts | unknown (task run without header) | [PR #44](https://github.com/raghavtalwar7/Scam-Detector/pull/44) · [Task commit](https://github.com/raghavtalwar7/Scam-Detector/commit/2f2cfd0cf) |
+| Add Hindi detector replies to web and Telegram | unknown (task run without header) | [PR #52](https://github.com/raghavtalwar7/Scam-Detector/pull/52) · [Task commit](https://github.com/raghavtalwar7/Scam-Detector/commit/fe4636a81) |
+| Recognize short Hindi requests in mixed messages | unknown (task run without header) | [PR #52](https://github.com/raghavtalwar7/Scam-Detector/pull/52) · [Task commit](https://github.com/raghavtalwar7/Scam-Detector/commit/8b8479a32) |
+| Address Codex triage review findings | unknown (task run without header) | [PR #53](https://github.com/raghavtalwar7/Scam-Detector/pull/53) · [Task commit](https://github.com/raghavtalwar7/Scam-Detector/commit/20592c542) |
+| Remove quoted email addresses from feedback | unknown (task run without header) | [PR #54](https://github.com/raghavtalwar7/Scam-Detector/pull/54) · [Task commit](https://github.com/raghavtalwar7/Scam-Detector/commit/5a6e5d6c0) |
+| Resolve the merge conflict with main | unknown (task run without header) | [PR #54](https://github.com/raghavtalwar7/Scam-Detector/pull/54) · [Task commit](https://github.com/raghavtalwar7/Scam-Detector/commit/fb2827d88) |
+
+## Task log
+
 | Date | Stage | Task | Codex surface | Model | Effort | Why this effort | PR | Outcome |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-11-30 | Understand | Research scam messages, manipulation tactics, and public labelled datasets | CLI | `GPT-6.2 Sol` | medium | research and summarising, no code | this PR | Wrote the stage note and verified claims and dataset metadata against primary sources. |
@@ -48,4 +75,5 @@
 | 2026-12-01 | Review | Verify five open issues against the code, docs, and merged PRs | Cloud | GPT-6.2 Sol | medium | verifying open issues against the code | this PR | Closed verified aftermath issue #10, added a tested phone rule and README architecture, and recorded remaining gaps. All 316 tests and Ruff passed, the 460-row rules evaluation matched main, and live health and the browser verdict passed. |
 | 2026-12-02 | Review | Add advance-fee detection for experiment arm B | CLI | GPT-6.2 Sol | high | experiment arm B, same task at high effort | No PR | Added rules-only prize, inheritance, and loan fee detection with 20 API cases. Ruff, 299 Ubuntu tests, and 18 Windows Chrome tests passed. The six new synthetic scams were flagged, the four controls were clear, and all 460 original scores and verdicts matched. |
 | 2026-12-02 | Review | Compare low- and high-effort advance-fee detection | CLI | GPT-6.2 Sol | medium | comparing two experiment branches | this PR | Selected high effort after local Codex reviews and a shared rules-only eval. Fixed the high-arm findings and verified 330 Ubuntu tests, 18 Chrome tests, Ruff, and matching scores and verdicts on the 460 original rows. |
+| 2026-12-02 | Review | Verify missing evidence-log metadata against PR history | Cloud | GPT-6.2 Sol | low | log cleanup from PR history | this PR | Checked all 16 rows against 11 PRs and their task commits. Appended the audit findings and links. |
 | 2026-12-02 | Deploy | Publish the two-minute README demo | CLI | unknown | unknown | unknown | this PR | Added a captioned MP4 and updated README evaluation figures. Verified the 120-second playback, reran the 470-row rules eval, and passed Ruff, 330 Ubuntu tests, and 18 Windows browser tests. |
