@@ -1,6 +1,6 @@
 # Second Look evaluation data
 
-`data/eval.csv` contains 460 UTF-8 message fixtures. The header is `text,label,type,source`. `label` is `scam` or `legitimate`. `type` describes the scenario for either label. `family` includes hi-mum and hi-dad impersonation, `investment` covers non-crypto investment offers, `otp` covers one-time codes, and `unknown` covers public messages outside these categories. `source` is `public:<dataset>` or `synthetic`.
+`data/eval.csv` contains 470 UTF-8 message fixtures. The header is `text,label,type,source`. `label` is `scam` or `legitimate`. `type` describes the scenario for either label. `advance-fee` covers prize, inheritance, and loan offers. `family` includes hi-mum and hi-dad impersonation, `investment` covers non-crypto investment offers, `otp` covers one-time codes, and `unknown` covers public messages outside these categories. `source` is `public:<dataset>` or `synthetic`.
 
 ## Sources and licences
 
@@ -12,7 +12,7 @@ All public excerpts are adapted from releases that publish under [Creative Commo
 | `public:imc25-smishing` | Sharad Agarwal, Antonis Papasavva, Guillermo Suarez-Tangil, and Marie Vasek (2025), *Fishing for Smishing*. `final_dataset_output.csv` at commit `a6175560b57387199871e51fbef6bc523d2516b4`. [Paper](https://doi.org/10.1145/3730567.3764431) · [Pinned release](https://github.com/reportsmishing/Smishing-Dataset-IMC25/tree/a6175560b57387199871e51fbef6bc523d2516b4) | English `banking`, `delivery`, and `hey mum/dad` reports → `scam` with types `bank`, `parcel`, and `family`. |
 | `public:zenodo-nazario` | Arifa Islam Champa's *Phishing Email Curated Datasets*, Zenodo record `8339691`, 13 September 2023. `Nazario.csv`. The release cites Champa, Md Fazle Rabbi, and Minhaz F. Zibran (2024). [Zenodo release](https://zenodo.org/records/8339691) · [Curation paper](https://doi.org/10.1109/ICMI60790.2024.10585821) | `1` → `scam`. Selected for visible phishing cues, such as credential or payment requests and account verification lures. |
 | `public:zenodo-enron` | The same Zenodo release, `Enron.csv`. [Zenodo release](https://zenodo.org/records/8339691) | `0` → `legitimate`. Selected ordinary workplace mail, including messages about deadlines, account access, and links. |
-| `synthetic` | Original fixtures written for this evaluation. They use patterns from public consumer advisories. No third-party dataset licence applies. [Research notes and advisories](../docs/stages/01-understand.md) | Labels follow the written scenario. Fictional but genuine-in-context bank, delivery, and OTP messages test false positives. |
+| `synthetic` | Original fixtures written for this evaluation. They use patterns from public consumer advisories. No third-party dataset licence applies. [Research notes and advisories](../docs/stages/01-understand.md) | Labels follow the written scenario. Fictional but genuine-in-context bank, delivery, OTP, and advance-fee scenarios test false positives. |
 
 ## Counts by source, label, and type
 
@@ -23,9 +23,9 @@ All public excerpts are adapted from releases that publish under [Creative Commo
 | `public:imc25-smishing` | scam | bank 23, family 10, parcel 22 | 55 |
 | `public:zenodo-nazario` | scam | bank 24, parcel 2, unknown 49 | 75 |
 | `public:zenodo-enron` | legitimate | unknown 75 | 75 |
-| `synthetic` | scam | bank 17, crypto 16, family 17, investment 16, job 17, parcel 17 | 100 |
-| `synthetic` | legitimate | bank 20, OTP 20, parcel 20 | 60 |
-| **Total** | **250 scam, 210 legitimate** | **300 public (150 SMS, 150 email), 160 synthetic** | **460** |
+| `synthetic` | scam | advance-fee 6, bank 17, crypto 16, family 17, investment 16, job 17, parcel 17 | 106 |
+| `synthetic` | legitimate | advance-fee 4, bank 20, OTP 20, parcel 20 | 64 |
+| **Total** | **256 scam, 214 legitimate** | **300 public (150 SMS, 150 email), 170 synthetic** | **470** |
 
 ## Selection and limitations
 

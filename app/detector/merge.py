@@ -86,7 +86,12 @@ def merge(
     findings = text_findings(message, language) + url_findings(message, language)
     # These patterns can corroborate an LLM warning without lowering the fallback threshold.
     corroboration = corroborating_findings(message, language) if assessment and assessment.verdict == "suspicious" else []
-    findings += corroboration
+    advance_fee_quotes = {tactic.quote for evidence, _, tactic in findings if evidence.check == "advance_fee"}
+    findings.extend(
+        (evidence, weight, tactic)
+        for evidence, weight, tactic in corroboration
+        if evidence.check != "advance_fee" or tactic.quote not in advance_fee_quotes
+    )
     evidence = {
         (weight, finding.check, finding.detail): finding for finding, weight, _ in findings
     }

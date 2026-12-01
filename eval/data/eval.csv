@@ -719,3 +719,13 @@ Verification code 000016. It is for the new phone number you entered in your pro
 Ticket app code 000018. Enter it on the sign-in screen you already have open.,legitimate,otp,synthetic
 "Use 000019 to finish setting up two-step sign-in. If you did not start setup, leave the code unused and check account activity in the app.",legitimate,otp,synthetic
 Your secure message code is 000020. Enter it only in the secure inbox you opened from your account.,legitimate,otp,synthetic
+"To claim your cash prize, please send $24.95 as a shipping fee.",scam,advance-fee,synthetic
+You have won a cash prize! Please send the registration charge first.,scam,advance-fee,synthetic
+An administrative fee must be paid before we release your inheritance.,scam,advance-fee,synthetic
+"To access the estate funds, you must wire £275 for the transfer fee.",scam,advance-fee,synthetic
+Send the refundable deposit before we can disburse your loan proceeds.,scam,advance-fee,synthetic
+A £65 insurance fee is required before your approved loan is funded.,scam,advance-fee,synthetic
+You won the community raffle. Collect your prize at the library desk. There is no fee.,legitimate,advance-fee,synthetic
+The estate covered the release fee. Your inheritance has already been sent.,legitimate,advance-fee,synthetic
+Your loan application is open. The fee estimate is for your records.,legitimate,advance-fee,synthetic
+Your loan funds were disbursed yesterday. The origination fee was deducted at closing.,legitimate,advance-fee,synthetic
