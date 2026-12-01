@@ -1,6 +1,7 @@
 """Offline copy for Spanish, French, German, Portuguese, Hindi and Dutch."""
 
 _ROWS = (
+    ("A +1 900 number can charge extra for calls.", "Llamar a un número +1 900 puede tener un coste adicional.", "Appeler un numéro +1 900 peut entraîner des frais supplémentaires.", "Anrufe bei einer +1-900-Nummer können extra kosten.", "Ligar para um número +1 900 pode ter um custo adicional.", "+1 900 नंबर पर फ़ोन करने का अतिरिक्त शुल्क लग सकता है।", "Bellen naar een +1 900-nummer kan extra kosten."),
     ("Likely a scam", "Probable estafa", "Arnaque probable", "Wahrscheinlich Betrug", "Provável golpe", "संभावित धोखाधड़ी", "Waarschijnlijk oplichting"),
     ("Suspicious", "Sospechoso", "Suspect", "Verdächtig", "Suspeito", "संदिग्ध", "Verdacht"),
     ("Suspicious message", "Mensaje sospechoso", "Message suspect", "Verdächtige Nachricht", "Mensagem suspeita", "संदिग्ध संदेश", "Verdacht bericht"),

@@ -10,6 +10,11 @@ Second Look checks messages for signs of a scam, explains what it found, and sug
 
 In a 460-message test, Second Look warned about 244 of 250 scams (97.6%) and marked 170 as "likely scam" (68.0%). It gave 3 "likely scam" false alarms among 210 legitimate messages. Another 25 legitimate messages received a "suspicious" warning.
 
+| Warning counted as positive | Precision | Recall |
+| --- | ---: | ---: |
+| Likely a scam | 98.27% | 68.00% |
+| Likely a scam or suspicious | 89.71% | 97.60% |
+
 - **Public datasets (300 messages).** Warned about 145 of 150 scams (96.7%) and gave no "likely scam" false alarms among 150 legitimate messages.
 - **Synthetic test messages (160 messages).** Warned about 99 of 100 scams (99.0%) and gave 3 "likely scam" false alarms among 60 legitimate examples.
 
@@ -26,7 +31,27 @@ uvicorn app.api:app --reload
 
 Open `http://127.0.0.1:8000/` in your browser.
 
+Run the evaluation without an API key using local rules. Configure a provider and use `--mode hybrid` to evaluate rules plus model analysis.
+
+```sh
+python eval/run_eval.py --mode rules --out /tmp/second-look-rules.md
+python eval/run_eval.py --mode hybrid --out /tmp/second-look-hybrid.md
+```
+
 [Regenerate the README demo](docs/demo-recording.md).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Web["Web client"] --> API["FastAPI /check or /check/screenshot"]
+    Telegram["Telegram client"] --> Bot["Telegram webhook"]
+    API --> Detector["Shared detector: local rules and optional model"]
+    Bot --> Detector
+    Detector -->|Verdict and guidance| API
+    Detector -->|Verdict and guidance| Bot
+    Bot -->|Likely scam and a guardian is linked| Guardian["Private alert to guardian"]
+```
 
 ## Reply languages
 
