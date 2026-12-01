@@ -32,6 +32,10 @@ def test_live_routes(client_and_provider):
     page = client.get("/")
     assert page.status_code == 200
     assert 'id="check-form"' in page.text
+    assert 'id="theme-toggle"' in page.text
+    assert 'id="status" role="status"' in page.text
+    assert 'href="#privacy"' in page.text
+    assert 'href="https://t.me/Secondlook_scamcheck_bot"' in page.text
     assert 'id="analysis-source"' in page.text
     assert 'id="aftermath"' in page.text
     assert 'href="/static/style.css"' in page.text

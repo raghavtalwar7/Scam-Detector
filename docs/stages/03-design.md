@@ -252,3 +252,23 @@ Square brackets in the message preview represent highlights. The web page uses t
 ```
 
 Match all occurrences of each quote against the checked text with exact case and punctuation. If matches overlap, visually highlight the union and keep each tactic and its quote in the text list. Keep the successful result tied to the submitted text so edits cannot move its highlights onto a different message. Show rule evidence as an explanation even if there are no tactic quotes. If both arrays are empty, show the verdict and advice without highlights. For an empty `suspicious` result, add “We couldn't check enough to tell. Verify the message using a contact you trust.” For a failed request, keep the input and show “We couldn't check this message. Please try again.” Make result and error updates available to screen readers, and keep the aftermath disclosure keyboard-accessible.
+
+## Web redesign
+
+The page starts with one promise, a large paste box, and one **Check message** button. Warm cream, sage, and pine colors keep the light theme calm. A Georgia headline sets it apart from the 18 px system type used for reading and filling in the form. Phones get one column and a full-width button. Wider screens place **How it works** and **Privacy** beside the form.
+
+Each result puts a written verdict beside a distinct symbol and a red, amber, or green banner. Exact phrases are highlighted in the submitted text. Plain-language tags repeat the phrases and explain why they stood out. Pasted text and detector output are rendered as text, so a link in the message stays inert. **What to do** and **I already clicked or paid** use numbered steps. Recovery steps open automatically for scam and suspicious verdicts.
+
+The check announces that a sleeping free server may take about 30 seconds to wake. Validation points to the field that needs attention. A failed request keeps the input for a retry, and a completed request moves focus to the verdict. The form reminds people to remove passwords and one-time codes, links to the provider disclosure, and keeps the Telegram link in the footer.
+
+The page follows the device’s light or dark setting until someone chooses a theme. Only the theme choice is saved in browser storage. Both themes use visible keyboard focus and meet the tested 4.5:1 text and 3:1 control contrast thresholds. The browser checks cover 320 px reflow, 200% text resizing, all three verdicts, the theme switch, and keyboard submission and recovery. Axe reported no violations on the tested idle, invalid-input, and verdict screens in either theme. [WCAG 2.2](https://www.w3.org/TR/WCAG22/)
+
+The offline browser tests use mocked responses. Install the optional Playwright tooling with `python -m pip install playwright` and `python -m playwright install chromium`, then run `python -m pytest -q tests/test_web_browser.py`. A separate local smoke check exercised the actual FastAPI form and rules-only result.
+
+| View | Before | After |
+| --- | --- | --- |
+| Desktop form, 1440 px | [Light](../screenshots/before-desktop.png) | [Light](../screenshots/after-desktop.png) |
+| Phone result, 390 px | [Light](../screenshots/before-mobile-result.png) | [Light](../screenshots/after-mobile-result.png) |
+| Desktop result, 1440 px | | [Dark](../screenshots/after-desktop-dark-result.png) |
+
+The result screenshots use the same synthetic message and mocked verdict.

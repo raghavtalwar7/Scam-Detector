@@ -3,45 +3,105 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Second Look</title>
+  <title>Second Look | Scam message checker</title>
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/check.js" defer></script>
 </head>
 <body>
-  <main>
-    <header>
-      <h1>Second Look</h1>
-      <p>Check a message before you reply, click, or pay.</p>
-    </header>
-
-    <form id="check-form">
-      <label for="message">Paste the message</label>
-      <textarea id="message" rows="6"></textarea>
-      <label for="screenshot">Or choose a screenshot <span>(PNG, JPEG, or WebP, up to 2 MB)</span></label>
-      <input id="screenshot" type="file" accept="image/png,image/jpeg,image/webp">
-      <label for="sender">Sender <span>(optional, for pasted text)</span></label>
-      <input id="sender" type="text">
-      <p class="hint" id="privacy">Google Gemini, Groq, or both may receive the screenshot or message text. Remove passwords or codes before sharing.</p>
-      <button type="submit" aria-describedby="privacy">Check message</button>
-    </form>
-    <p id="status" role="status"></p>
-
-    <section id="result" aria-labelledby="verdict" hidden>
-      <h2 id="verdict" tabindex="-1"></h2>
-      <p id="analysis-source" class="hint"></p>
-      <p id="preview"></p>
-      <div id="explanations" hidden>
-        <h3>What we noticed</h3>
-        <ul id="clues"></ul>
+  <header class="site-header">
+    <div class="page-width header-inner">
+      <div class="wordmark">
+        <span class="brand-icon" aria-hidden="true"><span>✓</span></span>
+        Second Look
       </div>
-      <p id="uncertain" hidden>We couldn’t check enough to tell. Verify the message using a contact you trust.</p>
-      <h3>What to do</h3>
-      <ol id="next-steps"></ol>
-      <details id="recovery">
-        <summary>I already clicked or paid</summary>
-        <ol id="aftermath"></ol>
-      </details>
-    </section>
+      <button class="theme-toggle" id="theme-toggle" type="button" hidden>
+        <span aria-hidden="true">◐</span>
+        <span id="theme-label">Dark mode</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="page-width">
+    <div class="hero">
+      <h1>Check a message for signs of a scam.</h1>
+      <p>Paste a message or choose a screenshot before you reply, click, or pay.</p>
+    </div>
+
+    <div class="content-layout">
+      <div class="checker">
+        <form class="check-card" id="check-form" method="post" action="/check" novalidate>
+          <div class="field">
+            <label for="message">Paste the message</label>
+            <textarea id="message" rows="4" autocomplete="off" spellcheck="false" aria-describedby="message-error"></textarea>
+            <p class="field-error" id="message-error" role="alert"></p>
+          </div>
+          <div class="field">
+            <label for="sender">Sender <span class="muted">(optional, for pasted text)</span></label>
+            <input id="sender" type="text" placeholder="Name, number, or email" autocomplete="off" spellcheck="false" aria-describedby="sender-error">
+            <p class="field-error" id="sender-error" role="alert"></p>
+          </div>
+          <div class="field">
+            <label for="screenshot">Or choose a screenshot <span class="muted">(PNG, JPEG, or WebP, up to 2 MB)</span></label>
+            <input id="screenshot" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="screenshot-error">
+            <p class="field-error" id="screenshot-error" role="alert"></p>
+          </div>
+          <p class="form-note muted" id="privacy-note">
+            Remove passwords and one-time codes before checking.
+            <a href="#privacy">How your message is used</a>
+          </p>
+          <button class="check-button" type="submit" aria-describedby="privacy-note" disabled>Check message</button>
+          <p class="status" id="status" role="status"></p>
+          <noscript><p>Turn on JavaScript in your browser to check a message.</p></noscript>
+        </form>
+
+        <section class="result-card" id="result" aria-labelledby="verdict" hidden>
+          <div class="verdict-banner">
+            <span class="verdict-icon" id="verdict-icon" aria-hidden="true"></span>
+            <div>
+              <h2 id="verdict" tabindex="-1"></h2>
+              <p id="analysis-source"></p>
+            </div>
+          </div>
+          <div class="result-body">
+            <p id="uncertain" hidden>We couldn’t check enough to tell. Verify the message using a contact you trust.</p>
+            <div class="result-section">
+              <h3>Your message</h3>
+              <p id="preview"></p>
+            </div>
+            <div class="result-section" id="explanations" hidden>
+              <h3>What we noticed</h3>
+              <ul id="clues" role="list"></ul>
+            </div>
+            <div class="result-section">
+              <h3>What to do</h3>
+              <ol id="next-steps"></ol>
+            </div>
+            <details id="recovery">
+              <summary>I already clicked or paid</summary>
+              <ol id="aftermath"></ol>
+            </details>
+          </div>
+        </section>
+      </div>
+
+      <aside class="guide">
+        <section aria-labelledby="how-heading">
+          <h2 id="how-heading">How it works</h2>
+          <p>Second Look looks for clues like a link that imitates a real site or pressure to pay quickly. You’ll see what stood out and what you can do next.</p>
+          <p>If you’re still unsure, check with the sender using a number or address you already trust.</p>
+        </section>
+        <section aria-labelledby="privacy">
+          <h2 id="privacy" tabindex="-1">Privacy</h2>
+          <p>We leave message text out of our logs. Google Gemini, Groq, or both may receive the screenshot or message text.</p>
+        </section>
+      </aside>
+    </div>
   </main>
+
+  <footer class="site-footer">
+    <div class="page-width">
+      <a href="https://t.me/Secondlook_scamcheck_bot">Open the Second Look Telegram bot <span aria-hidden="true">↗</span></a>
+    </div>
+  </footer>
 </body>
 </html>
