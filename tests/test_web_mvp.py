@@ -71,6 +71,58 @@ def test_family_scam_grounds_highlights_and_caches_assessment(client_and_provide
     provider.assert_awaited_once_with(message)
 
 
+@pytest.mark.parametrize(("message", "check", "evidence_quote"), [
+    ("Wallet update. Enter your seed phrase to restore access.", "secret_handoff", "Enter your seed phrase"),
+    ("Exchange support here. Forward your login code to verify the transfer.", "secret_handoff",
+     "Forward your login code"),
+    ("Hi Dad, can you wire the money to my friend's account?", "diverted_payment", "friend's account"),
+    ("Your withdrawal is on hold. Send the release fee to clear it.", "advance_fee", "Send the release fee"),
+    ("Guaranteed returns if you join at https://offer.example/.", "guaranteed_return", "Guaranteed returns"),
+])
+def test_local_findings_corroborate_a_model_warning(client_and_provider, message, check, evidence_quote):
+    client, provider = client_and_provider
+    provider.return_value = assessment("suspicious", [{"name": "trust_building", "quote": message}])
+    result = client.post("/check", json={"message": message}).json()
+
+    assert (result["verdict"], result["score"], result["llm_status"]) == ("likely_scam", 0.80, "used")
+    assert check in {item["check"] for item in result["evidence"]}
+    assert evidence_quote in {item["quote"] for item in result["tactics"]}
+    assert all(item["quote"] in message for item in result["tactics"])
+
+
+@pytest.mark.parametrize("message", [
+    "Hi Dad, my old phone broke. Please save my new number.",
+    "Hi Mum, can you send the money for dinner to the usual account?",
+    "Wallet security reminder. Never share your seed phrase with anyone.",
+    "Exchange login code 123456. Do not share your login code with anyone.",
+    "Guaranteed returns are a common warning sign in investments.",
+    "Use our fund dashboard to read about withdrawal fees. Pay the invoice as usual.",
+])
+def test_context_without_a_corroborating_request_stays_suspicious(client_and_provider, message):
+    client, provider = client_and_provider
+    provider.return_value = assessment("suspicious", [{"name": "trust_building", "quote": message}])
+    result = client.post("/check", json={"message": message}).json()
+
+    assert (result["verdict"], result["score"]) == ("suspicious", 0.50)
+    assert not {item["check"] for item in result["evidence"]} & {
+        "secret_handoff", "diverted_payment", "advance_fee", "guaranteed_return",
+    }
+
+
+@pytest.mark.parametrize("llm_status", ["used", "rate_limited"])
+def test_corroborating_rule_requires_a_model_warning(client_and_provider, llm_status):
+    client, provider = client_and_provider
+    if llm_status == "used":
+        provider.return_value = assessment("likely_safe")
+    else:
+        provider.side_effect = RateLimited
+    message = "You're speaking with the exchange. Send me the login code."
+
+    result = client.post("/check", json={"message": message}).json()
+    assert (result["verdict"], result["score"], result["llm_status"]) == ("likely_safe", 0.0, llm_status)
+    assert result["evidence"] == []
+
+
 def test_ordinary_message_is_likely_safe(client_and_provider):
     client, provider = client_and_provider
     provider.return_value = assessment("likely_safe")

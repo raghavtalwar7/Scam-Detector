@@ -65,19 +65,23 @@ class Prediction:
 class Counts:
     cells: Counter[tuple[str, Verdict]] = field(default_factory=Counter)
 
-    def metrics(self, *, include_suspicious: bool) -> tuple[int, int, float, float, float]:
-        tp = self.cells["scam", "likely_scam"]
-        fp = self.cells["legitimate", "likely_scam"]
-        if include_suspicious:
-            tp += self.cells["scam", "suspicious"]
-            fp += self.cells["legitimate", "suspicious"]
-        positives = sum(self.cells["scam", verdict] for verdict in VERDICTS)
+    def total_for(self, label: str) -> int:
+        return sum(self.cells[label, verdict] for verdict in VERDICTS)
+
+    def warned(self, label: str, *, include_suspicious: bool) -> int:
+        return self.cells[label, "likely_scam"] + (
+            self.cells[label, "suspicious"] if include_suspicious else 0
+        )
+
+    def metrics(self, *, include_suspicious: bool) -> tuple[float, float, float]:
+        tp = self.warned("scam", include_suspicious=include_suspicious)
+        fp = self.warned("legitimate", include_suspicious=include_suspicious)
+        positives = self.total_for("scam")
         fn = positives - tp
-        suspicious = sum(self.cells[label, "suspicious"] for label in LABELS)
         precision = tp / (tp + fp) if tp + fp else 0.0
         recall = tp / positives if positives else 0.0
         f1 = 2 * tp / (2 * tp + fp + fn) if 2 * tp + fp + fn else 0.0
-        return self.cells.total(), suspicious, precision, recall, f1
+        return precision, recall, f1
 
 
 @dataclass
@@ -234,25 +238,40 @@ async def evaluate(
     return predictions
 
 
-def metric_table(metrics: Metrics, *, include_suspicious: bool) -> list[str]:
-    rows = [
-        "| Group | Samples | Suspicious | Precision | Recall | F1 |",
-        "| --- | ---: | ---: | ---: | ---: | ---: |",
-    ]
+def metric_tables(metrics: Metrics, *, include_suspicious: bool) -> list[str]:
+    groups = [("Overall", metrics.overall)]
+    groups.extend((f"Type · `{kind}`", counts) for kind, counts in sorted(metrics.by_type.items()))
+    groups.extend((f"Source · `{source}`", counts) for source, counts in sorted(metrics.by_source.items()))
 
-    def add_row(group: str, counts: Counts) -> None:
-        samples, suspicious, precision, recall, f1 = counts.metrics(include_suspicious=include_suspicious)
-        rows.append(f"| {group} | {samples} | {suspicious} | {precision:.2%} | {recall:.2%} | {f1:.2%} |")
+    scam_rows = []
+    legitimate_only_rows = []
+    for group, counts in groups:
+        samples = counts.cells.total()
+        suspicious = sum(counts.cells[label, "suspicious"] for label in LABELS)
+        prefix = f"| {group} | {samples} | {suspicious} |"
+        if counts.total_for("scam"):
+            precision, recall, f1 = counts.metrics(include_suspicious=include_suspicious)
+            scam_rows.append(f"{prefix} {precision:.2%} | {recall:.2%} | {f1:.2%} |")
+        else:
+            false_positives = counts.warned("legitimate", include_suspicious=include_suspicious)
+            fpr, specificity = false_positives / samples, (samples - false_positives) / samples
+            legitimate_only_rows.append(f"{prefix} {fpr:.2%} | {specificity:.2%} |")
 
-    add_row("Overall", metrics.overall)
-    for scam_type, counts in sorted(metrics.by_type.items()):
-        add_row(f"Type · `{scam_type}`", counts)
-    for source in ("public", "synthetic"):
-        add_row(f"Source · `{source}`", metrics.by_source.get(source, Counts()))
-    for source, counts in sorted(metrics.by_source.items()):
-        if source.startswith("public:"):
-            add_row(f"Source · `{source}`", counts)
-    return rows
+    lines = []
+    if scam_rows:
+        lines += [
+            "| Group | Samples | Suspicious | Precision | Recall | F1 |",
+            "| --- | ---: | ---: | ---: | ---: | ---: |",
+            *scam_rows, "",
+        ]
+    if legitimate_only_rows:
+        lines += [
+            "#### Legitimate-only groups", "",
+            "| Group | Samples | Suspicious | False-positive rate | Specificity |",
+            "| --- | ---: | ---: | ---: | ---: |",
+            *legitimate_only_rows, "",
+        ]
+    return lines
 
 
 def report_group(rows: list[tuple[Example, Prediction]]) -> list[str]:
@@ -270,8 +289,8 @@ def report_group(rows: list[tuple[Example, Prediction]]) -> list[str]:
             false_negatives.append((example, prediction.score))
 
     lines = [
-        "### Likely scam only", "", *metric_table(metrics, include_suspicious=False), "",
-        "### Suspicious or likely scam", "", *metric_table(metrics, include_suspicious=True), "",
+        "### Likely scam only", "", *metric_tables(metrics, include_suspicious=False),
+        "### Suspicious or likely scam", "", *metric_tables(metrics, include_suspicious=True),
         "### Confusion table", "",
         "| Expected label | likely_scam | suspicious | likely_safe |",
         "| --- | ---: | ---: | ---: |",
@@ -306,7 +325,10 @@ def render_report(examples: list[Example], predictions: list[Prediction], mode: 
     lines = [
         "# Detector evaluation", "", f"Mode `{mode}` · Rows evaluated {len(predictions)}", "",
         "The strict metrics count `likely_scam` as positive. The broader metrics also count `suspicious`.",
-        "Metrics with a zero denominator are reported as 0%. Scam types are the dataset's labels.",
+        "For groups with scams, metrics with a zero denominator are shown as 0%.",
+        "For legitimate-only groups, the false-positive rate is the share flagged at that cutoff.",
+        "Specificity is the share that did not receive a flag at that cutoff.",
+        "Scam types are the dataset's labels.",
         "Synthetic results describe performance on generated examples.",
         "The strict error lists rank false positives from highest score and false negatives from lowest score.",
         "Ties follow CSV order.", "", "## Detector coverage", "",

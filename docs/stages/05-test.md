@@ -50,3 +50,35 @@ Four of the 12 historical misses appeared in the stratified sample. Two moved fr
 Verified with Python 3.12, 132 offline tests, Ruff, the web script syntax check, a 460-row exact-quote check for the local rules, and a cache replay that reproduced the revised live report.
 
 The review follow-up added regression tests for full winnings amounts and quotes interrupted by a URL. All 135 offline tests and Ruff passed. Comparing the rules before and after the follow-up produced identical findings, verdicts, and scores on the paired 60 and on all 460 rows.
+
+
+## Full hybrid evaluation · Strict recall follow-up
+
+### What the cache showed
+
+All 90 scams rated `suspicious` had a score of 0.50. Only seven had a local rule finding. Five had urgency and two had a payment request. Each of those findings contributed 0.40 and was below the model warning score. The other 83 had no finding from the local rules. The cache stores final verdicts, scores, and provider status. It cannot show which cues the model saw or whether its proposed verdict was downgraded during quote validation.
+
+The labelled fixtures showed several combinations that the original rules did not recognize. Crypto offers asked for wallet recovery details, login codes, or payments to release funds, and some paired promised profits with a route to join. Family scams combined a claim of being a relative with a request for a code, card details, or money sent to an unusual account. Investment offers asked for an advance fee or directed payment to a different recipient. Other misses included delivery and account pretexts, as well as family messages that only asked the recipient to save a new number.
+
+The merge now raises a model warning to `likely_scam` when local checks corroborate it with a sensitive handoff, diverted payment, advance fee, or guaranteed return paired with a way to take up the offer. Across 19 promotions, these checks matched 8, 7, 4, and 2 times respectively, with two messages matching both payment checks. The score cutoffs and rules-only outputs stayed the same.
+
+### Paired results
+
+Both runs used the same 460 rows and cached provider outcomes. The replay used the old verdict and score to identify model warnings and reapplied the new merge locally. The report runner reused all 460 recalculated predictions with zero provider calls. Coverage was 459 model-assisted rows and one rules-only fallback from an invalid response.
+
+| Group | Scams / legitimate | Strict recall before → after | Strict precision before → after | Broad recall | Strict false alarms before → after | Broad false alarms |
+| --- | ---: | --- | --- | ---: | --- | ---: |
+| All rows | 250 / 210 | 61.60% → 69.20% | 98.09% → 98.30% | 97.60% | 3 → 3 | 28 |
+| Public | 150 / 150 | 64.00% → 64.00% | 100.00% → 100.00% | 96.67% | 0 → 0 | 3 |
+| Synthetic | 100 / 60 | 58.00% → 77.00% | 95.08% → 96.25% | 99.00% | 3 → 3 | 25 |
+
+| Scam type | Scam rows | Likely scam before → after | Strict recall before → after |
+| --- | ---: | --- | --- |
+| Crypto | 16 | 4 → 13 | 25.00% → 81.25% |
+| Family | 27 | 11 → 16 | 40.74% → 59.26% |
+| Investment | 16 | 8 → 12 | 50.00% → 75.00% |
+| Job | 17 | 10 → 11 | 58.82% → 64.71% |
+
+All 19 promotions were synthetic examples from the same evaluation set used to tune the checks. The public sample showed no change. The three strict false alarms were two synthetic bank messages and one synthetic one-time-code message. A further 25 legitimate messages stayed `suspicious`. The report now shows false-positive rate and specificity for legitimate-only groups at both cutoffs. [Full evaluation report](../../eval/reports/latest.md)
+
+Verified with 162 offline tests, Ruff, a cache replay of all 460 rows, and an exact comparison of rules-only outputs against the previous detector on all 460 rows.

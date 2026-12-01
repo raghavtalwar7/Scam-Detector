@@ -48,6 +48,54 @@ REWARD_LURE = re.compile(
     r"|(?:you have|you've|you) won (?:a |the )?(?:prize|[€£$]\s*\d+(?:[.,]\d+)*))\b",
     re.IGNORECASE,
 )
+# Look for a risky instruction and a separate cue that explains why it is risky.
+FAMILY_CLAIM = re.compile(
+    r"\b(?:hi|hey|hello)\s*,?\s*(?:mum|mom|dad|gran(?:dma|dpa)?|nan)\b"
+    r"|^\s*(?:mum|mom|dad|gran(?:dma|dpa)?|nan)[,!.]"
+    r"|\b(?:it(?:['’]s| is)|this is) your (?:son|daughter|grandson|granddaughter)\b",
+    re.IGNORECASE,
+)
+FINANCIAL_PRETEXT = re.compile(
+    r"\b(?:crypto(?:currency)?|bitcoin|coins?|tokens?|wallet|exchange|investment|investing|"
+    r"trading|shares|stocks?|fund|profits?|returns?|withdrawals?|dividends?)\b",
+    re.IGNORECASE,
+)
+EXCHANGE_PRETEXT = re.compile(r"\b(?:wallet|exchange|withdrawals?)\b", re.IGNORECASE)
+DIRECT_REQUEST = r"(?<!never )(?<!not )(?<!n['’]t )\b"
+SECRET_REQUEST = re.compile(
+    DIRECT_REQUEST
+    + r"(?:enter|import|paste|type|submit|send|share|tell|give|provide|forward|read)\s+"
+    r"(?:(?:me|us) )?(?:(?:the|your|my) )?(?:"
+    r"(?P<wallet>(?:wallet )?(?:seed|recovery|backup) (?:phrase|words)|wallet words|private key)"
+    r"|(?P<code>(?:(?:one[- ]time|login|verification|security) code|(?:six|6) digits))"
+    r"|(?P<card>(?:bank |credit |debit )?card (?:details|number)|(?:numbers?|codes?) on the (?:gift )?cards?))\b",
+    re.IGNORECASE,
+)
+PAYMENT_ACTION = re.compile(
+    DIRECT_REQUEST
+    + r"(?:pay|send|wire|transfer|move|deposit|cover)\s+(?:(?:[\w'’-]+) ){0,5}?"
+    r"(?:money|cash|coins?|funds|fees?|charges?|deposits?|invoices?|payments?|balances?|"
+    r"[€£$]\s*\d+(?:[.,]\d{1,2})?)(?!\w)",
+    re.IGNORECASE,
+)
+DIVERTED_PAYMENT = re.compile(
+    r"\b(?:new|different|private|personal|(?:friend|organiser|organizer)['’]s) "
+    r"(?:accounts?|payees?|recipients?|wallets?|addresses?|names?)\b"
+    r"|\b(?:account|address)(?: (?:i|we)(?:['’]ll| will) (?:send|text|message)"
+    r"| (?:in this chat|our support (?:team|message) provides))\b"
+    r"|\b(?:different payee|(?:fee|payment) in gift cards)\b",
+    re.IGNORECASE,
+)
+ADVANCE_FEE = re.compile(
+    r"\b(?:upfront|advance|recovery|release|withdrawal|activation|compliance|allocation) "
+    r"(?:tax(?: payment)?|fees?|charges?|deposits?|payments?)\b",
+    re.IGNORECASE,
+)
+GUARANTEED_RETURN = re.compile(
+    r"\b(?:guaranteed (?:returns?|profits?|gains?)|(?:returns?|profits?|gains?)"
+    r" (?:are|is) guaranteed|(?:we['’]ll|we will|we can) (?:double|triple) (?:it|your money))\b",
+    re.IGNORECASE,
+)
 STRONG_SIGNAL_WEIGHT = 0.40
 
 Finding = tuple[Evidence, float, Tactic]
@@ -89,6 +137,44 @@ def text_findings(message: str) -> list[Finding]:
                 Evidence(check="urgency", detail=why),
                 STRONG_SIGNAL_WEIGHT,
                 Tactic(name="urgency", quote=urgency[0], why=why),
+            ))
+    return findings
+
+
+def corroborating_findings(message: str) -> list[Finding]:
+    text_parts = URL.split(message)
+    family = any(FAMILY_CLAIM.search(text) for text in text_parts)
+    exchange = any(EXCHANGE_PRETEXT.search(text) for text in text_parts)
+    financial = any(FINANCIAL_PRETEXT.search(text) for text in text_parts)
+    findings = []
+    for match in (match for text in text_parts for match in SECRET_REQUEST.finditer(text)):
+        if match["wallet"] or (match["code"] and (family or exchange)) or (match["card"] and family):
+            why = "The sender asks for private details that can give them access to money or an account."
+            findings.append((
+                Evidence(check="secret_handoff", detail=why), STRONG_SIGNAL_WEIGHT,
+                Tactic(name="sensitive_information_request", quote=match[0], why=why),
+            ))
+    payment = next((match for text in text_parts if (match := PAYMENT_ACTION.search(text))), None)
+    destination = next((match for text in text_parts if (match := DIVERTED_PAYMENT.search(text))), None)
+    if payment and destination and (family or financial):
+        why = "The sender asks you to pay using new or unusual payment details."
+        findings.append((
+            Evidence(check="diverted_payment", detail=why), STRONG_SIGNAL_WEIGHT,
+            Tactic(name="channel_switch", quote=destination[0], why=why),
+        ))
+    if payment and financial and ADVANCE_FEE.search(payment[0]):
+        why = "The sender asks you to pay a fee to get money or take up an investment offer."
+        findings.append((
+            Evidence(check="advance_fee", detail=why), STRONG_SIGNAL_WEIGHT,
+            Tactic(name="payment_request", quote=payment[0], why=why),
+        ))
+    if financial and (payment or len(text_parts) > 1 or SUPPLIED_ROUTE.search(message)):
+        promise = next((match for text in text_parts if (match := GUARANTEED_RETURN.search(text))), None)
+        if promise:
+            why = "The sender promises certain profits and gives you a way to take up the offer."
+            findings.append((
+                Evidence(check="guaranteed_return", detail=why), STRONG_SIGNAL_WEIGHT,
+                Tactic(name="reward", quote=promise[0], why=why),
             ))
     return findings
 
