@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -12,12 +13,17 @@ from fastapi.staticfiles import StaticFiles
 
 from app.bot import router as telegram_router
 from app.detector.contract import CheckRequest, CheckResponse
+from app.detector.links import LinkInspector
 from app.detector.llm import configured_assessor
 from app.detector.merge import detect
 from app.guardians import GuardianStore
 from app.vision import MAX_IMAGE_BYTES, ScreenshotError, ScreenshotReader
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def configured_link_inspector(client: httpx.AsyncClient) -> LinkInspector:
+    return LinkInspector(client, os.getenv("SAFE_BROWSING_KEY", "").strip())
 
 
 @asynccontextmanager
@@ -29,7 +35,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.telegram_bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     app.state.guardians = GuardianStore(Path(os.getenv("GUARDIAN_DB_PATH") or ROOT / "guardians.sqlite3"))
     app.state.alerted_updates = OrderedDict()
-    yield
+    async with httpx.AsyncClient(timeout=5, follow_redirects=False, trust_env=False) as client:
+        app.state.links = configured_link_inspector(client)
+        yield
 
 
 app = FastAPI(lifespan=lifespan)
@@ -59,7 +67,7 @@ async def health() -> dict[str, str]:
 @app.post("/check", response_model=CheckResponse)
 async def check(payload: CheckRequest, request: Request, response: Response) -> CheckResponse:
     response.headers["Cache-Control"] = "no-store"
-    return await detect(payload, request.app.state.assessor)
+    return await detect(payload, request.app.state.assessor, request.app.state.links)
 
 
 class ScreenshotResponse(CheckResponse):
@@ -82,7 +90,7 @@ async def check_screenshot(request: Request, response: Response) -> Response | S
     finally:
         image.clear()
     try:
-        result = await detect(payload, request.app.state.assessor)
+        result = await detect(payload, request.app.state.assessor, request.app.state.links)
     except Exception:  # noqa: BLE001 - detector errors can contain the extracted text.
         return JSONResponse(
             {"detail": "Couldn't check the screenshot text. Please try again."},

@@ -357,8 +357,13 @@ function showResult(message, data, fromScreenshot) {
   byId("preview-heading").textContent = fromScreenshot ? "Text from your screenshot" : "Your message";
   const tactics = data.tactics.filter(({ name, quote }) => labels[name] && quote && message.includes(quote));
   highlight(message, tactics);
-  const hasClues = renderClues(tactics, data.evidence);
-  byId("uncertain").hidden = hasClues || data.verdict !== "suspicious";
+  const linkCheckTypes = new Set(["link_destination", "domain_age", "flagged_url"]);
+  const linkChecks = data.evidence.filter(({ check }) => linkCheckTypes.has(check));
+  const otherEvidence = data.evidence.filter(({ check }) => !linkCheckTypes.has(check));
+  const hasClues = renderClues(tactics, otherEvidence);
+  renderList("link-details", linkChecks.map(({ detail }) => detail));
+  byId("link-checks").hidden = !linkChecks.length;
+  byId("uncertain").hidden = hasClues || linkChecks.some(({ check }) => check === "domain_age") || data.verdict !== "suspicious";
   renderList("next-steps", data.next_steps);
   renderList("aftermath", data.aftermath);
   byId("advice").open = true;
@@ -453,6 +458,7 @@ form.addEventListener("submit", async (event) => {
   shareSummary = "";
   byId("preview").replaceChildren();
   byId("clues").replaceChildren();
+  byId("link-details").replaceChildren();
   status.textContent = "";
 
   if (fromScreenshot && !file) {

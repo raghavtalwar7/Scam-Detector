@@ -1,13 +1,18 @@
+import asyncio
+from collections.abc import Sequence
+
 from pydantic import Field
 
 from app.detector.contract import (
     CheckRequest,
     CheckResponse,
+    Evidence,
     LLMStatus,
     ScamType,
     Tactic,
     Verdict,
 )
+from app.detector.links import LinkInspector
 from app.detector.llm import Assessment, Assessor
 from app.detector.rules import (
     PARCEL,
@@ -42,13 +47,21 @@ class DetectionResult(CheckResponse):
     scam_type: ScamType = Field(exclude=True)
 
 
-async def detect(payload: CheckRequest, assessor: Assessor) -> DetectionResult:
-    assessment, llm_status = await assessor.assess(payload.message)
-    return merge(payload.message, assessment, payload.sender, llm_status=llm_status)
+async def detect(
+    payload: CheckRequest, assessor: Assessor, inspector: LinkInspector | None = None,
+) -> DetectionResult:
+    if inspector is None:
+        assessment, llm_status = await assessor.assess(payload.message)
+        return merge(payload.message, assessment, payload.sender, llm_status=llm_status)
+    (assessment, llm_status), links = await asyncio.gather(
+        assessor.assess(payload.message), inspector.inspect(payload.message),
+    )
+    return merge(payload.message, assessment, payload.sender, llm_status=llm_status, links=links)
 
 
 def merge(
     message: str, assessment: Assessment | None, sender: str | None = None, *, llm_status: LLMStatus,
+    links: Sequence[tuple[Evidence, float]] = (),
 ) -> DetectionResult:
     findings = text_findings(message) + url_findings(message)
     # These patterns can corroborate an LLM warning without lowering the fallback threshold.
@@ -57,6 +70,7 @@ def merge(
     evidence = {
         (weight, finding.check, finding.detail): finding for finding, weight, _ in findings
     }
+    evidence.update({(weight, finding.check, finding.detail): finding for finding, weight in links})
     if sender_signal := sender_finding(sender):
         finding, weight = sender_signal
         evidence[weight, finding.check, finding.detail] = finding

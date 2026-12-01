@@ -21,6 +21,7 @@ from app.detector.contract import (
     TacticName,
     Verdict,
 )
+from app.detector.links import LINK_CHECKS, LinkInspector
 from app.detector.llm import Assessor
 from app.detector.merge import DetectionResult, detect
 from app.guardians import GuardianStore
@@ -47,8 +48,9 @@ TACTICS: dict[TacticName, str] = {
     "suspicious_link": "Uses an unusual link",
 }
 HELP = (
-    "Forward a text message or paste the words you want checked. You can also send a screenshot up to 2 MB. "
+    "Forward a text message or paste the words you want checked. You can also send a screenshot as a photo or file up to 2 MB. "
     "Second Look does not save your text or image. An AI service may receive your image or message text. "
+    "Public links may be contacted and checked with a safety service. "
     "Remove private details before sharing. Send /guardian to set up guardian alerts."
 )
 SCAM_TYPES: dict[ScamType, str] = {
@@ -88,9 +90,16 @@ class ForwardOrigin(BaseModel):
         )
 
 
-class PhotoSize(BaseModel):
+class TelegramFile(BaseModel):
     file_id: str
     file_size: int | None = None
+
+
+class Document(TelegramFile):
+    mime_type: str | None = None
+
+
+class PhotoSize(TelegramFile):
     width: int = 0
     height: int = 0
 
@@ -101,6 +110,7 @@ class Message(BaseModel):
     text: str | None = None
     forward_origin: ForwardOrigin | None = None
     photo: list[PhotoSize] = Field(default_factory=list)
+    document: Document | None = None
 
 
 class Update(BaseModel):
@@ -115,10 +125,12 @@ def format_reply(result: CheckResponse) -> str:
     heading = VERDICTS[result.verdict]
     if result.analysis_source == "rules_only":
         heading += "\nOnly basic checks ran."
-    return f"{heading}\n\nWhat stood out\n{signs}\n\nWhat to do next\n{steps}"
+    notes = [item.detail for item in result.evidence if item.check in LINK_CHECKS]
+    links = "\n\nLink checks\n" + "\n".join(f"• {note}" for note in notes[:4]) if notes else ""
+    return f"{heading}\n\nWhat stood out\n{signs}{links}\n\nWhat to do next\n{steps}"
 
 
-def download_photo(token: str, photo: PhotoSize) -> bytes:
+def download_photo(token: str, photo: TelegramFile) -> bytes:
     if photo.file_size is not None and photo.file_size > MAX_IMAGE_BYTES:
         raise ScreenshotError(413, "Send a screenshot up to 2 MB.")
     # Keep the Telegram token and file path out of HTTP client logs.
@@ -146,14 +158,20 @@ def download_photo(token: str, photo: PhotoSize) -> bytes:
 
 async def check_message(
     message: Message, assessor: Assessor, token: str, screenshots: ScreenshotReader,
+    inspector: LinkInspector | None,
 ) -> DetectionResult | str:
     sender = message.forward_origin.original_sender() if message.forward_origin else None
+    document = message.document
+    image_file: TelegramFile | None = None
     if message.photo:
+        image_file = max(message.photo, key=lambda size: size.width * size.height)
+    elif document and (document.mime_type or "").lower().startswith("image/"):
+        image_file = document
+    if image_file is not None:
         if not token:
             return "Screenshot reading isn't set up. Paste the message text instead."
-        photo = max(message.photo, key=lambda size: size.width * size.height)
         try:
-            image = await run_in_threadpool(download_photo, token, photo)
+            image = await run_in_threadpool(download_photo, token, image_file)
             payload = await screenshots.read(image, sender)
         except ScreenshotError as error:
             return str(error)
@@ -165,7 +183,7 @@ async def check_message(
         except ValidationError:
             return "Send a text message with 1 to 8,000 characters."
     try:
-        return await detect(payload, assessor)
+        return await detect(payload, assessor, inspector)
     except Exception:  # noqa: BLE001 - detector errors can contain submitted text.
         return (
             "I couldn't check this message. Try again later. "
@@ -269,12 +287,15 @@ async def telegram_webhook(request: Request) -> Response:
     token = state.telegram_bot_token
     text = await run_in_threadpool(guardian_command, message, state.guardians, bool(token))
     background = None
+    reply_options = {}
     if text is None:
-        result = await check_message(message, state.assessor, token, state.screenshots)
+        result = await check_message(message, state.assessor, token, state.screenshots, state.links)
         if isinstance(result, str):
             text = result
         else:
             text = format_reply(result)
+            if any(item.check in LINK_CHECKS for item in result.evidence):
+                reply_options["link_preview_options"] = {"is_disabled": True}
             if token and message.chat.type == "private" and result.verdict == "likely_scam":
                 name = message.sender.first_name.strip() if message.sender else ""
                 name = name or "Someone you look out for"
@@ -285,7 +306,7 @@ async def telegram_webhook(request: Request) -> Response:
                 )
     # Telegram can run a Bot API method directly from the webhook response.
     return JSONResponse(
-        {"method": "sendMessage", "chat_id": message.chat.id, "text": text},
+        {"method": "sendMessage", "chat_id": message.chat.id, "text": text, **reply_options},
         headers={"Cache-Control": "no-store"},
         background=background,
     )

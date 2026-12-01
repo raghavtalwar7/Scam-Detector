@@ -28,6 +28,12 @@ Open `http://127.0.0.1:8000/` in your browser.
 
 Choose a PNG, JPEG, or WebP screenshot up to 2 MB in the web form, or send or forward a photo to the Telegram bot. Gemini reads the screenshot using the configured free-tier key. When Gemini is unavailable and a Groq key is configured, the app uses Groq's vision model. The same detector checks the extracted text. The app does not save the image or extracted text. Crop out private details before sharing. [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing) · [Groq vision](https://console.groq.com/docs/vision)
 
+## Link checks
+
+The web app and Telegram bot show where public links lead, when their domains were registered if the registry publishes a date, and any Google Safe Browsing matches. Domains under 30 days old and flagged links can raise the risk score. Set `SAFE_BROWSING_KEY` to enable the free, non-commercial Safe Browsing check. Redirect and domain-age checks work without that key. [Safe Browsing API](https://developers.google.com/safe-browsing/v4) · [IANA RDAP bootstrap](https://data.iana.org/rdap/dns.json)
+
+Redirect checks send HEAD requests only, follow at most five redirects, and stop after five seconds. The app skips private addresses and links containing credentials, query strings, or fragments. A site can still see a HEAD request. Leave out personal sign-in, unsubscribe, and confirmation links.
+
 ## Deploy to Render
 
 1. In the Render dashboard, choose **New → Blueprint** and connect this GitHub repository.
@@ -47,7 +53,7 @@ FastAPI serves the page at `/`, its CSS and JavaScript under `/static/`, and the
 
 1. Set `TELEGRAM_WEBHOOK_SECRET` on the FastAPI service to a random value using letters, numbers, `_`, or `-`. Set `TELEGRAM_BOT_TOKEN` to the token from BotFather to enable guardian alerts, then restart the service.
 2. Use your bot token to call Telegram's `setWebhook` method. Set `url` to the public HTTPS URL ending in `/telegram/webhook`, `secret_token` to the same secret, and `allowed_updates` to `["message"]`. Telegram sends the reply from the webhook response. [Telegram webhook documentation](https://core.telegram.org/bots/api#setwebhook)
-3. Open your bot in Telegram and send `/start` to see how messages are checked. Forward a text message or photo, or paste the message text, to get a reply in English. Photo checks also require `TELEGRAM_BOT_TOKEN` on the service so it can download the image.
+3. Open your bot in Telegram and send `/start` to see how messages are checked. Forward a text message, photo, or image file, or paste the message text, to get a reply in English. Photo checks also require `TELEGRAM_BOT_TOKEN` on the service so it can download the image.
 
 ### Set up guardian alerts
 

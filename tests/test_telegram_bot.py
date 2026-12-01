@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import api, bot, vision
+from app.detector.contract import Evidence
 from app.detector.llm import Assessor, RawAssessment
 from app.guardians import GuardianStore
 
@@ -297,7 +298,8 @@ def test_failed_rules_only_alert_keeps_user_reply_and_does_not_log_api_details(t
     assert "test-bot-token" not in caplog.text
 
 
-def test_forwarded_photo_is_downloaded_and_checked(telegram, monkeypatch):
+@pytest.mark.parametrize("as_document", [False, True])
+def test_forwarded_photo_is_downloaded_and_checked(telegram, monkeypatch, as_document):
     client, provider = telegram
     image = b"\xff\xd8\xfftest image"
     message = "Private screenshot text. Go to https://paypa1.com/."
@@ -313,7 +315,9 @@ def test_forwarded_photo_is_downloaded_and_checked(telegram, monkeypatch):
 
     reply = deliver(
         client,
-        photo=[{"file_id": "thumb", "width": 90, "height": 90}, {"file_id": "full", "width": 400, "height": 600}],
+        **({"document": {"file_id": "full", "mime_type": "image/jpeg"}} if as_document else {
+            "photo": [{"file_id": "thumb", "width": 90, "height": 90}, {"file_id": "full", "width": 400, "height": 600}],
+        }),
         forward_origin={"type": "hidden_user"},
         caption="Caption should not replace the extracted text",
     )
@@ -352,3 +356,34 @@ def test_unavailable_photo_returns_safe_error(telegram):
     assert "Couldn't get the photo from Telegram" in reply
     assert "private Telegram detail" not in reply
     provider.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("mime", "text"), [
+    ("image/png", "up to 2 MB"),
+    ("application/pdf", "Forward a text message"),
+])
+def test_document_mime_and_size_are_checked_before_downloading(telegram, mime, text):
+    client, provider = telegram
+    reply = deliver(client, document={
+        "file_id": "full", "mime_type": mime, "file_size": vision.MAX_IMAGE_BYTES + 1,
+    })
+    assert text in reply
+    bot.urlopen.assert_not_called()
+    provider.assert_not_awaited()
+
+
+def test_link_findings_appear_in_reply_without_automatic_previews(telegram, monkeypatch):
+    client, _ = telegram
+    inspector = Mock(inspect=AsyncMock(return_value=[
+        (Evidence(check="domain_age", detail="parcel.example was registered 3 days ago."), 0.45),
+    ]))
+    monkeypatch.setattr(api.app.state, "links", inspector)
+    response = client.post(
+        WEBHOOK,
+        headers={SECRET_HEADER: SECRET},
+        json={"message": {"chat": {"id": CHAT_ID}, "text": "See https://parcel.example/"}},
+    )
+    reply = response.json()
+    assert reply["text"].startswith("Suspicious message")
+    assert "Link checks\n• parcel.example was registered 3 days ago." in reply["text"]
+    assert reply["link_preview_options"] == {"is_disabled": True}
