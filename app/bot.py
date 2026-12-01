@@ -1,8 +1,11 @@
+import asyncio
 import json
 import logging
 import re
 from collections import OrderedDict
-from hmac import compare_digest
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
+from hmac import compare_digest, digest
 from http.client import HTTPException as HTTPClientError
 from sqlite3 import Error as SQLiteError
 from urllib.request import Request as TelegramRequest
@@ -13,45 +16,33 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StrictInt, ValidationError
 from starlette.background import BackgroundTask
+from starlette.datastructures import State
 
-from app.detector.contract import (
-    CheckRequest,
-    CheckResponse,
-    ScamType,
-    TacticName,
-    Verdict,
-)
-from app.detector.links import LINK_CHECKS, LinkInspector
+from app.detector.contract import CheckRequest, ScamType
+from app.detector.links import LinkInspector
 from app.detector.llm import Assessor
 from app.detector.merge import DetectionResult, detect
 from app.guardians import GuardianStore
+from app.telegram_reply import (
+    NO_PREVIEWS,
+    ReplyAction,
+    edit_guidance,
+    format_reply,
+    guidance,
+    keyboard,
+)
 from app.vision import MAX_IMAGE_BYTES, ScreenshotError, ScreenshotReader
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-VERDICTS: dict[Verdict, str] = {
-    "likely_scam": "Likely a scam",
-    "suspicious": "Suspicious message",
-    "likely_safe": "Likely safe",
-}
-TACTICS: dict[TacticName, str] = {
-    "impersonation": "Claims to be someone you trust",
-    "urgency": "Pushes you to act fast",
-    "reward": "Promises a reward",
-    "trust_building": "Tries to win your trust",
-    "payment_request": "Asks you to pay",
-    "sensitive_information_request": "Asks for private information",
-    "channel_switch": "Asks you to use a link or contact",
-    "lookalike_link": "Uses a link that looks like a real website",
-    "obscured_link": "Hides where a link goes",
-    "suspicious_link": "Uses an unusual link",
-}
 HELP = (
-    "Forward a text message or paste the words you want checked. You can also send a screenshot as a photo or file up to 2 MB. "
-    "Second Look does not save your text or image. An AI service may receive your image or message text. "
-    "Public links may be contacted and checked with a safety service. "
-    "Remove private details before sharing. Send /guardian to set up guardian alerts."
+    "Hi, I'm Second Look. I can help you spot signs of a scam.\n\n"
+    "Forward a text message, paste it here, or send a screenshot up to 2 MB.\n"
+    "Try this example: Your parcel is on hold. Pay the delivery fee now.\n\n"
+    "Remove private details before sharing. An AI service may receive your text or image. "
+    "Public links may be checked with a safety service.\n\n"
+    "Send /guardian to set up alerts for someone you trust."
 )
 SCAM_TYPES: dict[ScamType, str] = {
     "parcel": "parcel delivery",
@@ -113,21 +104,65 @@ class Message(BaseModel):
     document: Document | None = None
 
 
+class TelegramEntity(BaseModel, extra="allow"):
+    type: str
+    offset: int = Field(ge=0)
+    length: int = Field(gt=0)
+
+
+class CallbackMessage(BaseModel):
+    chat: Chat
+    message_id: StrictInt
+    text: str | None = None
+    entities: list[TelegramEntity] = Field(default_factory=list)
+
+
+class CallbackQuery(BaseModel):
+    id: str
+    message: CallbackMessage | None = None
+    data: str = ""
+
+
 class Update(BaseModel):
     update_id: StrictInt | None = None
     message: Message | None = None
+    callback_query: CallbackQuery | None = None
 
 
-def format_reply(result: CheckResponse) -> str:
-    names = list(dict.fromkeys(tactic.name for tactic in result.tactics))[:3]
-    signs = "\n".join(f"• {TACTICS[name]}" for name in names) or "No clear warning signs found."
-    steps = "\n".join(f"• {step}" for step in result.next_steps[:3])
-    heading = VERDICTS[result.verdict]
-    if result.analysis_source == "rules_only":
-        heading += "\nOnly basic checks ran."
-    notes = [item.detail for item in result.evidence if item.check in LINK_CHECKS]
-    links = "\n\nLink checks\n" + "\n".join(f"• {note}" for note in notes[:4]) if notes else ""
-    return f"{heading}\n\nWhat stood out\n{signs}{links}\n\nWhat to do next\n{steps}"
+def telegram_request(token: str, method: str, data: dict) -> bool:
+    # The API token is part of the URL. Keep request and exception details out of logs.
+    request = TelegramRequest(
+        f"https://api.telegram.org/bot{token}/{method}",
+        data=json.dumps(data).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urlopen(request, timeout=3) as response:
+            return json.load(response)["ok"] is True
+    except (OSError, HTTPClientError, ValueError, LookupError, TypeError):
+        return False
+
+
+async def refresh_typing(token: str, data: dict) -> None:
+    while True:
+        await asyncio.sleep(4)
+        await run_in_threadpool(telegram_request, token, "sendChatAction", data)
+
+
+@asynccontextmanager
+async def checking_status(token: str, chat_id: int) -> AsyncIterator[None]:
+    if not token:
+        yield
+        return
+    data = {"chat_id": chat_id, "action": "typing"}
+    await run_in_threadpool(telegram_request, token, "sendChatAction", data)
+    typing = asyncio.create_task(refresh_typing(token, data))
+    try:
+        yield
+    finally:
+        typing.cancel()
+        with suppress(asyncio.CancelledError):
+            await typing
 
 
 def download_photo(token: str, photo: TelegramFile) -> bytes:
@@ -167,28 +202,31 @@ async def check_message(
         image_file = max(message.photo, key=lambda size: size.width * size.height)
     elif document and (document.mime_type or "").lower().startswith("image/"):
         image_file = document
-    if image_file is not None:
-        if not token:
-            return "Screenshot reading isn't set up. Paste the message text instead."
-        try:
-            image = await run_in_threadpool(download_photo, token, image_file)
-            payload = await screenshots.read(image, sender)
-        except ScreenshotError as error:
-            return str(error)
-    else:
-        if message.text is None or (message.forward_origin is None and message.text == "/start"):
+    if image_file is None:
+        if message.text is None or (
+            message.forward_origin is None and re.fullmatch(r"/start(?:@\w+)?(?:\s+.*)?", message.text)
+        ):
             return HELP
         try:
             payload = CheckRequest(message=message.text, sender=sender)
         except ValidationError:
             return "Send a text message with 1 to 8,000 characters."
-    try:
-        return await detect(payload, assessor, inspector)
-    except Exception:  # noqa: BLE001 - detector errors can contain submitted text.
-        return (
-            "I couldn't check this message. Try again later. "
-            "For now, avoid its links and check with the sender another way."
-        )
+    elif not token:
+        return "Screenshot reading isn't set up. Paste the message text instead."
+    async with checking_status(token, message.chat.id):
+        if image_file is not None:
+            try:
+                image = await run_in_threadpool(download_photo, token, image_file)
+                payload = await screenshots.read(image, sender)
+            except ScreenshotError as error:
+                return str(error)
+        try:
+            return await detect(payload, assessor, inspector)
+        except Exception:  # noqa: BLE001 - detector errors can contain submitted text.
+            return (
+                "I couldn't check this message. Try again later. "
+                "For now, avoid its links and check with the sender another way."
+            )
 
 
 def guardian_command(message: Message, store: GuardianStore, enabled: bool) -> str | None:
@@ -231,21 +269,10 @@ def guardian_command(message: Message, store: GuardianStore, enabled: bool) -> s
 
 
 def send_alert(token: str, guardian_id: int, text: str) -> None:
-    # The API token is part of the URL. Keep HTTP request details out of logs.
-    request = TelegramRequest(
-        f"https://api.telegram.org/bot{token}/sendMessage",
-        data=json.dumps({
-            "chat_id": guardian_id, "text": text, "link_preview_options": {"is_disabled": True},
-        }).encode(),
-        headers={"Content-Type": "application/json"},
-    )
-    try:
-        with urlopen(request, timeout=3) as response:
-            if json.load(response)["ok"] is True:
-                return
-    except (OSError, ValueError, LookupError, TypeError):
-        pass
-    logger.warning("Telegram guardian alert could not be sent.")
+    if not telegram_request(token, "sendMessage", {
+        "chat_id": guardian_id, "text": text, "link_preview_options": NO_PREVIEWS,
+    }):
+        logger.warning("Telegram guardian alert could not be sent.")
 
 
 async def alert_guardian(
@@ -266,6 +293,46 @@ async def alert_guardian(
     await run_in_threadpool(send_alert, token, guardian_id, text)
 
 
+async def handle_callback(query: CallbackQuery, state: State) -> dict:
+    answer = {"callback_query_id": query.id}
+    action = ReplyAction.decode(query.data)
+    message = query.message
+    if action is None or message is None or not message.text:
+        return {"method": "answerCallbackQuery", **answer, "text": "Please check the message again first."}
+
+    target = {"chat_id": message.chat.id, "message_id": message.message_id}
+    # Keep bounded, opaque retry keys in memory. The feedback table holds verdicts and votes.
+    key = digest(state.telegram_webhook_secret.encode(), f"{message.chat.id}:{message.message_id}".encode(), "sha256")
+    voted = action.voted or key in state.recent_votes
+    if action.action in {"right", "wrong"}:
+        async with state.vote_lock:
+            if not voted and key not in state.recent_votes:
+                try:
+                    await run_in_threadpool(state.guardians.record_vote, action.verdict, action.action)
+                except SQLiteError:
+                    logger.warning("Telegram feedback storage unavailable.")
+                    return {"method": "answerCallbackQuery", **answer, "text": "Couldn't save your vote. Try again."}
+                state.recent_votes[key] = None
+                if len(state.recent_votes) > 1024:
+                    state.recent_votes.popitem(last=False)
+        edit = {
+            "method": "editMessageReplyMarkup", **target,
+            "reply_markup": keyboard(action.verdict, action.scam_type, action.view, voted=True),
+        }
+        answer["text"] = "Thanks for your feedback."
+    else:
+        if action.action == action.view:
+            return {"method": "answerCallbackQuery", **answer}
+        edit = {
+            "method": "editMessageText", **target,
+            **edit_guidance(message.text, [entity.model_dump() for entity in message.entities], action, action.action),
+            "reply_markup": keyboard(action.verdict, action.scam_type, action.action, voted),
+        }
+    if state.telegram_bot_token:
+        await run_in_threadpool(telegram_request, state.telegram_bot_token, "answerCallbackQuery", answer)
+    return edit
+
+
 @router.post("/telegram/webhook", include_in_schema=False)
 async def telegram_webhook(request: Request) -> Response:
     secret = request.app.state.telegram_webhook_secret
@@ -279,11 +346,13 @@ async def telegram_webhook(request: Request) -> Response:
         update = Update.model_validate(await request.json())
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid Telegram update.") from None
+    state = request.app.state
+    if update.callback_query is not None:
+        return JSONResponse(await handle_callback(update.callback_query, state), headers={"Cache-Control": "no-store"})
     message = update.message
     if message is None:
         return Response(status_code=200)
 
-    state = request.app.state
     token = state.telegram_bot_token
     text = await run_in_threadpool(guardian_command, message, state.guardians, bool(token))
     background = None
@@ -294,8 +363,12 @@ async def telegram_webhook(request: Request) -> Response:
             text = result
         else:
             text = format_reply(result)
-            if any(item.check in LINK_CHECKS for item in result.evidence):
-                reply_options["link_preview_options"] = {"is_disabled": True}
+            reply_options = {"parse_mode": "HTML", "link_preview_options": NO_PREVIEWS}
+            if token:
+                reply_options["reply_markup"] = keyboard(result.verdict, result.scam_type)
+            else:
+                title, body = guidance("steps", result.verdict, result.scam_type)
+                text += f"\n\n<b>{title}</b>\n{body}"
             if token and message.chat.type == "private" and result.verdict == "likely_scam":
                 name = message.sender.first_name.strip() if message.sender else ""
                 name = name or "Someone you look out for"

@@ -80,6 +80,49 @@ def test_family_scam_grounds_highlights_and_caches_assessment(client_and_provide
     provider.assert_awaited_once_with(message)
 
 
+@pytest.mark.parametrize("address", ["www.bot.go.tz", "https://www.bot.go.tz/", "www.tcra.go.tz", "www.paypal.com"])
+def test_official_link_alone_is_not_an_impersonation_tactic(client_and_provider, address):
+    client, provider = client_and_provider
+    provider.return_value = assessment("suspicious", [{"name": "impersonation", "quote": address}], "bank")
+    result = client.post("/check", json={"message": f"Read the annual report at {address}."}).json()
+    assert (result["verdict"], result["llm_status"]) == ("likely_safe", "used")
+    assert result["tactics"] == []
+
+
+@pytest.mark.parametrize("address", ["www.bot.go.tz.evil.example", "www.bank-of-tanzania.example"])
+def test_bank_of_tanzania_lookalikes_still_warn(client_and_provider, address):
+    client, provider = client_and_provider
+    provider.return_value = assessment("likely_safe")
+    result = client.post("/check", json={"message": f"Visit {address}."}).json()
+    assert result["verdict"] == "suspicious"
+    assert result["tactics"][0]["quote"] == address
+    assert result["evidence"][0]["check"] == "brand_impersonation"
+
+
+def test_official_host_quoted_inside_a_lookalike_does_not_clear_warning(client_and_provider):
+    client, provider = client_and_provider
+    provider.return_value = assessment("suspicious", [{"name": "impersonation", "quote": "www.tcra.go.tz"}])
+    result = client.post("/check", json={"message": "Read the notice at www.tcra.go.tz.evil.example."}).json()
+    assert result["verdict"] == "suspicious"
+    assert result["tactics"][0]["quote"] == "www.tcra.go.tz"
+
+
+def test_official_link_does_not_cancel_other_warning_signs(client_and_provider):
+    client, provider = client_and_provider
+    provider.return_value = assessment("likely_scam", [
+        {"name": "impersonation", "quote": "Bank of Tanzania support here"},
+        {"name": "impersonation", "quote": "www.bot.go.tz"},
+        {"name": "sensitive_information_request", "quote": "Send your login code"},
+    ], "bank")
+    result = client.post("/check", json={
+        "message": "Bank of Tanzania support here. Read more at www.bot.go.tz. Send your login code in this chat.",
+    }).json()
+    assert result["verdict"] == "likely_scam"
+    assert [tactic["quote"] for tactic in result["tactics"]] == [
+        "Bank of Tanzania support here", "Send your login code",
+    ]
+
+
 @pytest.mark.parametrize(("message", "check", "evidence_quote"), [
     ("Wallet update. Enter your seed phrase to restore access.", "secret_handoff", "Enter your seed phrase"),
     ("Exchange support here. Forward your login code to verify the transfer.", "secret_handoff",

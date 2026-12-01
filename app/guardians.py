@@ -3,6 +3,11 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 from secrets import token_urlsafe
+from typing import Literal
+
+from app.detector.contract import Verdict
+
+Vote = Literal["right", "wrong"]
 
 
 class GuardianStore:
@@ -64,3 +69,13 @@ class GuardianStore:
         with self.connect() as db:
             row = db.execute("SELECT guardian_id FROM guardians WHERE user_id = ?", (user_id,)).fetchone()
         return row[0] if row else None
+
+    def record_vote(self, verdict: Verdict, vote: Vote) -> None:
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS telegram_votes (
+                    verdict TEXT NOT NULL,
+                    vote TEXT NOT NULL
+                )
+            """)
+            db.execute("INSERT INTO telegram_votes (verdict, vote) VALUES (?, ?)", (verdict, vote))

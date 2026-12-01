@@ -54,6 +54,7 @@ def test_web_detector_expands_shortener_and_scores_age_and_reputation(monkeypatc
             evidence = {item["check"]: item["detail"] for item in result["evidence"]}
             assert evidence["link_destination"] == "Short link from bit.ly goes to shop.postnl-pay.top."
             assert evidence["domain_age"] == "postnl-pay.top was registered 3 days ago."
+            assert "no known threats" in evidence["safe_browsing_clear"]
     assert "Google Safe Browsing flagged" in evidence["flagged_url"]
     assert resolve.await_count == 4
     bootstrap.assert_awaited_once()
@@ -77,11 +78,58 @@ def test_ineligible_targets_are_skipped_without_network(monkeypatch, target):
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: pytest.fail("Unexpected HTTP"))) as client:
             evidence = await links.LinkInspector(client, "fake-key").inspect(target)
-            assert evidence[0][0].check == "link_destination"
-            assert "skipped" in evidence[0][0].detail
+            assert evidence == []
 
     asyncio.run(run())
     resolve.assert_not_awaited()
+
+
+def test_bank_of_tanzania_bare_link_uses_https_and_tz_registry(monkeypatch):
+    resolve = AsyncMock(return_value=PUBLIC_IP)
+    monkeypatch.setattr(links, "public_address", resolve)
+
+    async def run():
+        async with httpx.AsyncClient() as client:
+            inspector = links.LinkInspector(client)
+            head = AsyncMock(return_value=(404, None))  # The homepage sends no redirect in response to HEAD.
+            monkeypatch.setattr(inspector, "head", head)
+            monkeypatch.setattr(inspector, "rdap_registries", AsyncMock(return_value={
+                "tz": "https://rdap.tznic.or.tz/",
+            }))
+            record = AsyncMock(return_value={
+                "events": [{"eventAction": "registration", "eventDate": "2009-07-24T09:51:49+02:00"}],
+            })
+            monkeypatch.setattr(inspector, "registry_record", record)
+            findings = await inspector.inspect("See www.bot.go.tz.")
+            assert {item.check for item, _ in findings} == {"link_destination", "domain_age"}
+            assert all(weight == 0 for _, weight in findings)
+            assert any(item.detail == "Link goes to www.bot.go.tz." for item, _ in findings)
+            assert any("bot.go.tz was registered over " in item.detail for item, _ in findings)
+            resolve.assert_awaited_once_with("www.bot.go.tz", 443)
+            head.assert_awaited_once_with(httpx.URL("https://www.bot.go.tz"), PUBLIC_IP)
+            record.assert_awaited_once_with("https://rdap.tznic.or.tz/domain/bot.go.tz")
+
+    asyncio.run(run())
+
+
+def test_network_failures_are_logged_without_link_details_and_omitted(monkeypatch, caplog):
+    caplog.set_level("INFO", logger=links.__name__)
+    monkeypatch.setattr(links, "public_address", AsyncMock(return_value=PUBLIC_IP))
+
+    async def run():
+        async with httpx.AsyncClient() as client:
+            inspector = links.LinkInspector(client, "fake-key")
+            monkeypatch.setattr(inspector, "head", AsyncMock(side_effect=TimeoutError("private path")))
+            monkeypatch.setattr(inspector, "rdap_registries", AsyncMock(side_effect=httpx.ConnectError("private URL")))
+            monkeypatch.setattr(client, "post", AsyncMock(side_effect=httpx.ReadTimeout("fake-key")))
+            assert await inspector.inspect("See http://www.bot.go.tz/private-path.") == []
+
+    asyncio.run(run())
+    assert {record.getMessage() for record in caplog.records} == {
+        "Link destination check unavailable (TimeoutError).",
+        "Domain age check unavailable (ConnectError).",
+        "Safe Browsing check unavailable (ReadTimeout).",
+    }
 
 
 def test_head_pins_validated_address_and_blocks_private_redirect(monkeypatch):

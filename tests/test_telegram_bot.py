@@ -1,7 +1,9 @@
 import json
+import re
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from html import unescape
 from io import BytesIO
 from unittest.mock import AsyncMock, Mock
 
@@ -27,13 +29,17 @@ def telegram(monkeypatch, tmp_path):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-bot-token")
     monkeypatch.setenv("GUARDIAN_DB_PATH", str(tmp_path / "guardians.sqlite3"))
     monkeypatch.setattr(bot, "urlopen", Mock(side_effect=AssertionError("Unexpected Telegram API call")))
+    request = bot.telegram_request
+    monkeypatch.setattr(bot, "telegram_request", Mock(
+        side_effect=lambda token, method, data: request(token, method, data) if method == "sendMessage" else True,
+    ))
     provider = AsyncMock(return_value=RawAssessment(verdict="likely_safe", scam_type="unknown", tactics=[]))
     monkeypatch.setattr(api, "configured_assessor", lambda: Assessor(provider))
     with TestClient(api.app) as client:
         yield client, provider
 
 
-def deliver(client, *, chat_id=CHAT_ID, chat_type="private", update_id=1, **message):
+def deliver_reply(client, *, chat_id=CHAT_ID, chat_type="private", update_id=1, **message):
     response = client.post(
         WEBHOOK,
         headers={SECRET_HEADER: SECRET},
@@ -42,8 +48,12 @@ def deliver(client, *, chat_id=CHAT_ID, chat_type="private", update_id=1, **mess
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     reply = response.json()
-    assert reply == {"method": "sendMessage", "chat_id": chat_id, "text": reply["text"]}
-    return reply["text"]
+    assert (reply["method"], reply["chat_id"]) == ("sendMessage", chat_id)
+    return reply
+
+
+def deliver(client, **message):
+    return deliver_reply(client, **message)["text"]
 
 
 @pytest.mark.parametrize(("origin", "sender"), [
@@ -65,42 +75,55 @@ def test_forwarded_and_pasted_text_share_web_detector(telegram, monkeypatch, cap
     assert (payload.message, payload.sender) == (message, sender)
     assert web_result["verdict"] == "likely_scam"
     assert "scam_type" not in web_result
-    assert reply.startswith("Likely a scam\n")
+    assert reply.startswith("<b>🔴 Likely a scam</b>\n▰▰▰▰▱ 80%")
     assert "Uses a link that looks like a real website" in reply
-    assert all(step in reply for step in web_result["next_steps"])
+    for tactic in web_result["tactics"]:
+        assert f"<code>{tactic['quote']}</code>" in reply
+        assert tactic["why"] in reply
     assert "Private order" not in reply + caplog.text
-    assert "PayPa1.com" not in reply + caplog.text
+    assert "PayPa1.com" not in caplog.text
 
 
-def test_safe_reply_includes_next_steps(telegram):
+def test_safe_reply_has_a_score_and_action_buttons(telegram):
     client, _ = telegram
-    reply = deliver(client, text="Dinner is at seven.")
-    assert reply.startswith("Likely safe\n")
-    assert "No clear warning signs found." in reply
-    assert "Check independently" in reply
+    reply = deliver_reply(client, text="Dinner is at seven.")
+    assert reply["text"].startswith("<b>🟢 Likely safe</b>\n▱▱▱▱▱ 0%")
+    assert "No clear warning signs found." in reply["text"]
+    assert reply["parse_mode"] == "HTML"
+    buttons = [button for row in reply["reply_markup"]["inline_keyboard"] for button in row]
+    assert [button["text"] for button in buttons] == ["What to do", "I already clicked or paid", "👍 Right", "👎 Wrong"]
+    assert all(1 <= len(button["callback_data"].encode()) <= 64 for button in buttons)
 
 
-def test_reply_lists_at_most_three_distinct_tactics(telegram):
+def test_reply_lists_each_tactic_and_escapes_exact_quotes(telegram):
     client, provider = telegram
     provider.return_value = RawAssessment(verdict="suspicious", scam_type="unknown", tactics=[
         {"name": "impersonation", "quote": "Support team"},
-        {"name": "impersonation", "quote": "Payroll team"},
+        {"name": "impersonation", "quote": "<b>Payroll & team</b>"},
         {"name": "reward", "quote": "bonus"},
         {"name": "trust_building", "quote": "our long history"},
-        {"name": "channel_switch", "quote": "get in touch"},
+        {"name": "channel_switch", "quote": "Get in touch"},
     ])
-    reply = deliver(client, text="Support team and Payroll team offer a bonus. Remember our long history? Get in touch.")
-    assert reply.startswith("Suspicious message\n")
-    signs = reply.split("What stood out\n")[1].split("\n\n")[0].splitlines()
-    assert signs == ["• Claims to be someone you trust", "• Promises a reward", "• Tries to win your trust"]
+    text = "Support team and <b>Payroll & team</b> offer a bonus. Remember our long history? Get in touch."
+    reply = deliver(client, text=text)
+    assert reply.startswith("<b>🟠 Suspicious message</b>\n")
+    assert [unescape(quote) for quote in re.findall(r"<code>(.*?)</code>", reply)] == [
+        "Support team", "<b>Payroll & team</b>", "bonus", "our long history", "Get in touch",
+    ]
+    assert "<code>&lt;b&gt;Payroll &amp; team&lt;/b&gt;</code>" in reply
+    assert "The message uses a claimed identity to gain your trust." in reply
 
 
-@pytest.mark.parametrize("message", [{"sticker": {"file_id": "fake"}}, {"text": "/start"}])
+@pytest.mark.parametrize("message", [
+    {"sticker": {"file_id": "fake"}}, {"text": "/start"}, {"text": "/start@SecondLookBot demo"},
+])
 def test_non_text_and_start_explain_how_to_send_text(telegram, message):
     client, provider = telegram
     reply = deliver(client, **message)
-    assert "Forward a text message or paste" in reply
-    assert "An AI service may receive your image or message text." in reply
+    assert "Forward a text message, paste it here" in reply
+    assert "Try this example" in reply
+    assert "An AI service may receive your text or image." in reply
+    bot.telegram_request.assert_not_called()
     provider.assert_not_awaited()
 
 
@@ -113,7 +136,7 @@ def test_invalid_text_is_not_checked(telegram, text):
 
 def test_non_message_update_is_acknowledged(telegram):
     client, provider = telegram
-    response = client.post(WEBHOOK, headers={SECRET_HEADER: SECRET}, json={"update_id": 2, "callback_query": {}})
+    response = client.post(WEBHOOK, headers={SECRET_HEADER: SECRET}, json={"update_id": 2, "edited_message": {}})
     assert response.status_code == 200
     assert response.content == b""
     provider.assert_not_awaited()
@@ -122,7 +145,7 @@ def test_non_message_update_is_acknowledged(telegram):
 def test_provider_timeout_still_uses_rules(telegram):
     client, provider = telegram
     provider.side_effect = httpx.ReadTimeout("provider detail")
-    assert deliver(client, text="Go to https://paypa1.com/").startswith("Likely a scam\n")
+    assert deliver(client, text="Go to https://paypa1.com/").startswith("<b>🔴 Likely a scam</b>")
 
 
 def test_detector_failure_replies_without_logging_request_text(telegram, caplog):
@@ -211,7 +234,7 @@ def test_alert_uses_only_first_name_and_scam_type_and_keeps_text_out_of_storage(
         "forward_origin": {"type": "user", "sender_user": {"first_name": "Original sender"}},
     }
     for _ in range(2):
-        assert deliver(client, update_id=42, **message).startswith("Likely a scam\n")
+        assert deliver(client, update_id=42, **message).startswith("<b>🔴 Likely a scam</b>")
 
     bot.urlopen.assert_called_once()
     request = bot.urlopen.call_args.args[0]
@@ -238,7 +261,7 @@ def test_either_side_can_unlink_and_stop_alerts(telegram, unlink_chat):
     code = link_guardian(client)
     assert "removed" in deliver(client, chat_id=unlink_chat, text="/unlink")
     assert "can't be used" in deliver(client, chat_id=GUARDIAN_ID, text=f"/link {code}")
-    assert deliver(client, text="Go to https://paypa1.com/").startswith("Likely a scam\n")
+    assert deliver(client, text="Go to https://paypa1.com/").startswith("<b>🔴 Likely a scam</b>")
     assert "don't have" in deliver(client, text="/unlink")
     link_guardian(client)
     bot.urlopen.assert_not_called()
@@ -268,7 +291,9 @@ def test_guardian_commands_need_token_but_bot_can_still_check_messages(telegram)
     client, _ = telegram
     client.app.state.telegram_bot_token = ""
     assert "aren't available" in deliver(client, text="/guardian")
-    assert deliver(client, text="Go to https://paypa1.com/").startswith("Likely a scam\n")
+    reply = deliver(client, text="Go to https://paypa1.com/")
+    assert reply.startswith("<b>🔴 Likely a scam</b>")
+    assert "<b>What to do</b>" in reply
     assert not client.app.state.guardians.path.exists()
     bot.urlopen.assert_not_called()
 
@@ -276,13 +301,14 @@ def test_guardian_commands_need_token_but_bot_can_still_check_messages(telegram)
 def test_linked_guardian_is_not_alerted_for_lower_verdicts_or_group_messages(telegram):
     client, provider = telegram
     link_guardian(client)
-    assert deliver(client, text="Dinner is at seven.").startswith("Likely safe\n")
+    assert deliver(client, text="Dinner is at seven.").startswith("<b>🟢 Likely safe</b>")
     provider.side_effect = httpx.ReadTimeout("provider detail")
-    assert deliver(client, text="Different dinner plans.").startswith("Likely safe\nOnly basic checks ran.\n")
+    assert "Only basic checks ran." in deliver(client, text="Different dinner plans.")
     reply = deliver(client, text="Your card was blocked. Call +1 202 555 0143.")
-    assert reply.startswith("Suspicious message\nOnly basic checks ran.\n")
+    assert reply.startswith("<b>🟠 Suspicious message</b>")
+    assert "Only basic checks ran." in reply
     assert "Asks you to use a link or contact" in reply
-    assert deliver(client, chat_type="group", text="Go to https://paypa1.com/").startswith("Likely a scam\n")
+    assert deliver(client, chat_type="group", text="Go to https://paypa1.com/").startswith("<b>🔴 Likely a scam</b>")
     bot.urlopen.assert_not_called()
 
 
@@ -292,7 +318,7 @@ def test_failed_rules_only_alert_keeps_user_reply_and_does_not_log_api_details(t
     provider.side_effect = httpx.ReadTimeout("provider detail")
     bot.urlopen.side_effect = TimeoutError("Private API error test-bot-token")
     reply = deliver(client, text="Your parcel is held. Go to https://paypa1.com/", **{"from": {"first_name": "Ava"}})
-    assert reply.startswith("Likely a scam\n")
+    assert reply.startswith("<b>🔴 Likely a scam</b>")
     assert "(parcel delivery)" in json.loads(bot.urlopen.call_args.args[0].data)["text"]
     assert "Telegram guardian alert could not be sent." in caplog.text
     assert "test-bot-token" not in caplog.text
@@ -321,7 +347,7 @@ def test_forwarded_photo_is_downloaded_and_checked(telegram, monkeypatch, as_doc
         forward_origin={"type": "hidden_user"},
         caption="Caption should not replace the extracted text",
     )
-    assert reply.startswith("Likely a scam\n")
+    assert reply.startswith("<b>🔴 Likely a scam</b>")
     assert message not in reply
     assert json.loads(fetch.call_args_list[0].args[0].data) == {"file_id": "full"}
     assert fetch.call_args_list[1].args[0] == "https://api.telegram.org/file/bottest-bot-token/photos/file_1.jpg"
@@ -375,7 +401,9 @@ def test_document_mime_and_size_are_checked_before_downloading(telegram, mime, t
 def test_link_findings_appear_in_reply_without_automatic_previews(telegram, monkeypatch):
     client, _ = telegram
     inspector = Mock(inspect=AsyncMock(return_value=[
+        (Evidence(check="link_destination", detail="Link goes to parcel.example."), 0.0),
         (Evidence(check="domain_age", detail="parcel.example was registered 3 days ago."), 0.45),
+        (Evidence(check="safe_browsing_clear", detail="No known threats for parcel.example."), 0.0),
     ]))
     monkeypatch.setattr(api.app.state, "links", inspector)
     response = client.post(
@@ -384,6 +412,110 @@ def test_link_findings_appear_in_reply_without_automatic_previews(telegram, monk
         json={"message": {"chat": {"id": CHAT_ID}, "text": "See https://parcel.example/"}},
     )
     reply = response.json()
-    assert reply["text"].startswith("Suspicious message")
-    assert "Link checks\n• parcel.example was registered 3 days ago." in reply["text"]
+    assert reply["text"].startswith("<b>🟠 Suspicious message</b>")
+    assert (
+        "<b>Link checks</b>\n• Link goes to parcel.example.\n"
+        "• parcel.example was registered 3 days ago.\n• No known threats for parcel.example."
+    ) in reply["text"]
     assert reply["link_preview_options"] == {"is_disabled": True}
+
+
+def press_button(client, reply, label, query_id="query"):
+    button = next(
+        button for row in reply["reply_markup"]["inline_keyboard"] for button in row if button["text"] == label
+    )
+    text = reply["text"]
+    entities = reply.get("entities", [])
+    if reply.get("parse_mode") == "HTML":
+        heading = text.splitlines()[0].removeprefix("<b>").removesuffix("</b>")
+        entities = [{"type": "bold", "offset": 0, "length": len(heading.encode("utf-16-le")) // 2}]
+        text = unescape(re.sub(r"</?(?:b|code)>", "", text))
+    response = client.post(WEBHOOK, headers={SECRET_HEADER: SECRET}, json={
+        "callback_query": {
+            "id": query_id,
+            "data": button["callback_data"],
+            "message": {"chat": {"id": CHAT_ID}, "message_id": 37, "text": text, "entities": entities},
+        },
+    })
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    return response.json()
+
+
+def test_tip_buttons_edit_the_same_message_with_web_guidance(telegram):
+    client, provider = telegram
+    provider.return_value = RawAssessment(verdict="likely_scam", scam_type="bank", tactics=[
+        {"name": "urgency", "quote": "Act now"},
+        {"name": "sensitive_information_request", "quote": "Send your login code"},
+    ])
+    message = "Act now! Send your login code."
+    web_result = client.post("/check", json={"message": message}).json()
+    initial = deliver_reply(client, text=message)
+    summary = unescape(re.sub(r"</?(?:b|code)>", "", initial["text"]))
+    steps = press_button(client, initial, "What to do")
+    assert (steps["method"], steps["chat_id"], steps["message_id"]) == ("editMessageText", CHAT_ID, 37)
+    assert steps["text"].startswith(summary + "\n\nWhat to do\n")
+    assert steps["entities"][-1] == {
+        "type": "bold", "offset": len(summary.encode("utf-16-le")) // 2 + 2, "length": len("What to do"),
+    }
+    assert all(step in steps["text"] for step in web_result["next_steps"])
+    bot.telegram_request.assert_called_with("test-bot-token", "answerCallbackQuery", {"callback_query_id": "query"})
+
+    aftermath = press_button(client, steps, "I already clicked or paid")
+    assert aftermath["text"].startswith(summary + "\n\nI already clicked or paid\n")
+    assert all(step in aftermath["text"] for step in web_result["aftermath"])
+    assert len(aftermath["entities"]) == 2
+    closed = press_button(client, aftermath, "Close tips")
+    assert closed["text"] == summary
+    assert len(closed["entities"]) == 1
+    provider.assert_awaited_once_with(message)
+
+
+@pytest.mark.parametrize(("label", "vote"), [("👍 Right", "right"), ("👎 Wrong", "wrong")])
+def test_vote_edits_keyboard_and_records_only_verdict_and_vote(telegram, caplog, label, vote):
+    client, _ = telegram
+    text = "Private reference 19275. Go to https://paypa1.com/"
+    initial = deliver_reply(client, text=text)
+    assert text not in json.dumps(initial["reply_markup"])
+    for query_id in ("first", "retry"):
+        edit = press_button(client, initial, label, query_id=query_id)
+        assert (edit["method"], edit["chat_id"], edit["message_id"]) == ("editMessageReplyMarkup", CHAT_ID, 37)
+        assert len(edit["reply_markup"]["inline_keyboard"]) == 2
+        bot.telegram_request.assert_called_with("test-bot-token", "answerCallbackQuery", {
+            "callback_query_id": query_id, "text": "Thanks for your feedback.",
+        })
+
+    path = client.app.state.guardians.path
+    with closing(sqlite3.connect(path)) as db:
+        assert [column[1] for column in db.execute("PRAGMA table_info(telegram_votes)")] == ["verdict", "vote"]
+        assert db.execute("SELECT verdict, vote FROM telegram_votes").fetchall() == [("likely_scam", vote)]
+    assert b"19275" not in path.read_bytes()
+    assert "19275" not in caplog.text
+
+
+def test_vote_can_be_retried_after_storage_failure(telegram, monkeypatch, caplog):
+    client, _ = telegram
+    store = client.app.state.guardians
+    record = store.record_vote
+    monkeypatch.setattr(store, "record_vote", Mock(side_effect=sqlite3.OperationalError("private database path")))
+    initial = deliver_reply(client, text="Dinner is at seven.")
+    failed = press_button(client, initial, "👍 Right")
+    assert failed == {
+        "method": "answerCallbackQuery", "callback_query_id": "query", "text": "Couldn't save your vote. Try again.",
+    }
+    assert "private database path" not in caplog.text
+    monkeypatch.setattr(store, "record_vote", record)
+    assert press_button(client, initial, "👍 Right")["method"] == "editMessageReplyMarkup"
+
+
+def test_typing_is_sent_before_detection_and_without_message_text(telegram):
+    client, provider = telegram
+
+    async def assess(_message):
+        bot.telegram_request.assert_called_once_with(
+            "test-bot-token", "sendChatAction", {"chat_id": CHAT_ID, "action": "typing"},
+        )
+        return RawAssessment(verdict="likely_safe", scam_type="unknown", tactics=[])
+
+    provider.side_effect = assess
+    assert "Likely safe" in deliver(client, text="Private message.")
