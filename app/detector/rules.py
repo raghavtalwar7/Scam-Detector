@@ -50,8 +50,9 @@ REWARD_LURE = re.compile(
     re.IGNORECASE,
 )
 # Look for a risky instruction and a separate cue that explains why it is risky.
+FAMILY_GREETING = r"(?:hi|hey|hello)\s*,?\s*(?:mum|mom|dad|gran(?:dma|dpa)?|nan)"
 FAMILY_CLAIM = re.compile(
-    r"\b(?:hi|hey|hello)\s*,?\s*(?:mum|mom|dad|gran(?:dma|dpa)?|nan)\b"
+    rf"\b{FAMILY_GREETING}\b"
     r"|^\s*(?:mum|mom|dad|gran(?:dma|dpa)?|nan)[,!.]"
     r"|\b(?:it(?:['’]s| is)|this is) your (?:son|daughter|grandson|granddaughter)\b",
     re.IGNORECASE,
@@ -67,6 +68,15 @@ DIRECT_REQUEST = (
     r"\b(?:(?P<negated>never|not|cannot|\w+n['’]t)\b"
     r"(?:[\s,()–—-]+(?:ever|even|just|directly|under\s+any\s+circumstances|for\s+any\s+reason|at\s+any\s+time))*"
     r"[\s,()–—-]+)?"
+)
+RECIPIENT_REQUEST_PREFIX = re.compile(
+    r"(?:^|[.!?;:\n])\s*"
+    rf"(?:(?:{FAMILY_GREETING}|(?:to|if you)\s+[^.!?;:\n,]{{1,65}}),\s*)?"
+    r"(?:(?:first|then|now|next),?\s+)?\Z"
+    r"|\b(?:please|(?:can|could|would|will|should|must|if)\s+you"
+    r"|you\s+(?:must|should|can|need to|have to|will need to|are required to)"
+    r"|(?:i|we|they)\s+(?:ask(?:ed)?|told|need|want)\s+you\s+to)\s+\Z",
+    re.IGNORECASE,
 )
 SECRET_REQUEST = re.compile(
     DIRECT_REQUEST
@@ -162,20 +172,27 @@ def affirmative_matches(pattern: re.Pattern[str], text_parts: list[str]) -> Iter
                 yield match
 
 
+def recipient_requests(pattern: re.Pattern[str], text_parts: list[str]) -> Iterator[re.Match[str]]:
+    for match in affirmative_matches(pattern, text_parts):
+        # A bare verb inside a statement can describe someone else's action.
+        if RECIPIENT_REQUEST_PREFIX.search(match.string, 0, match.start()):
+            yield match
+
+
 def corroborating_findings(message: str) -> list[Finding]:
     text_parts = URL.split(message)
     family = any(FAMILY_CLAIM.search(text) for text in text_parts)
     exchange = any(EXCHANGE_PRETEXT.search(text) for text in text_parts)
     financial = any(FINANCIAL_PRETEXT.search(text) for text in text_parts)
     findings = []
-    for match in affirmative_matches(SECRET_REQUEST, text_parts):
+    for match in recipient_requests(SECRET_REQUEST, text_parts):
         if match["wallet"] or (match["code"] and (family or exchange)) or (match["card"] and family):
             why = "The sender asks for private details that can give them access to money or an account."
             findings.append((
                 Evidence(check="secret_handoff", detail=why), STRONG_SIGNAL_WEIGHT,
                 Tactic(name="sensitive_information_request", quote=match[0], why=why),
             ))
-    payments = list(affirmative_matches(PAYMENT_ACTION, text_parts))
+    payments = list(recipient_requests(PAYMENT_ACTION, text_parts))
     # A destination must follow the matching payment amount or object.
     destination = next((
         route for payment in payments if (route := DIVERTED_PAYMENT.match(payment.string, payment.end()))
@@ -193,7 +210,7 @@ def corroborating_findings(message: str) -> list[Finding]:
             Evidence(check="advance_fee", detail=why), STRONG_SIGNAL_WEIGHT,
             Tactic(name="payment_request", quote=advance_payment, why=why),
         ))
-    if financial and (payments or next(affirmative_matches(OFFER_LINK, [message]), None)):
+    if financial and (payments or next(recipient_requests(OFFER_LINK, [message]), None)):
         promise = next(affirmative_matches(GUARANTEED_RETURN, text_parts), None)
         if promise:
             why = "The sender promises certain profits and gives you a way to take up the offer."
