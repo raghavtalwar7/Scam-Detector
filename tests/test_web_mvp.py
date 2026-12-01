@@ -247,6 +247,77 @@ def test_negated_request_does_not_hide_a_separate_request(client_and_provider):
     ]
 
 
+@pytest.mark.parametrize(("message", "quote"), [
+    ("To claim your prize, pay $35.", "pay $35"),
+    ("You've won $3,000! Please send $45 to claim it.", "send $45"),
+    ("Pay the handling fee upfront to collect your raffle prize.", "Pay the handling fee"),
+    ("Please wire £480 for the clearance fee before we release your inheritance.",
+     "wire £480 for the clearance fee"),
+    ("You must send the release tax to unlock your inheritance.", "send the release tax"),
+    ("A $1,200.50 refundable deposit is required before your loan can be funded.",
+     "A $1,200.50 refundable deposit is required"),
+    ("Pay the insurance fee to receive your approved loan.", "Pay the insurance fee"),
+    ("Before your loan funds are released, you must pay £75.", "pay £75"),
+    ("Your loan has been approved. Send the processing fee in advance.", "Send the processing fee"),
+    ("Please send us $50 to claim your prize.", "send us $50"),
+    ("Please pay $50 to claim your $5,000 prize.", "pay $50"),
+    ("Before we release your inheritance, you need to wire £480.", "wire £480"),
+    ("Could you send us $50 to claim your prize?", "send us $50"),
+])
+def test_rules_only_flags_payment_required_to_receive_an_offer(client_and_provider, message, quote):
+    client, provider = client_and_provider
+    provider.side_effect = RateLimited()
+    result = client.post("/check", json={"message": message}).json()
+
+    assert (result["verdict"], result["analysis_source"]) == ("likely_scam", "rules_only")
+    assert [item["check"] for item in result["evidence"]].count("advance_fee") == 1
+    assert [item["quote"] for item in result["tactics"] if item["name"] == "payment_request"] == [quote]
+    assert all(item["quote"] in message for item in result["tactics"])
+
+
+@pytest.mark.parametrize("message", [
+    "Please do not pay a shipping fee to claim your prize.",
+    "Pay no fee to collect your prize.",
+    "No processing fee is required before we release your loan.",
+    "We will pay the transfer fee before we release your inheritance.",
+    "Pay the processing fee to submit your loan application.",
+    "Your loan has already been paid out. Please pay the late fee on your first instalment.",
+    "Read this prize notice. Please pay the registration fee for next month's workshop.",
+    "Your loan is ready. Pay the processing fee for next month's workshop.",
+    "You won a prize! The club is collecting dues. Pay the membership fee first.",
+    "Nobody said you won a prize. Pay the registration fee first.",
+    "Read the loan policy at https://help.example/pay-the-fee-to-claim-your-prize.",
+    "Pay the processing fee to get your loan application reviewed.",
+    "Please pay $50 to get your loan statement.",
+    "You won a prize! Pay the registration fee first to enter next month's workshop.",
+    "Your loan is ready. Pay the processing fee in advance of next month's workshop.",
+    "Should you pay a shipping fee to claim your prize? No.",
+    "If we asked you to pay a fee before we release your inheritance, that was a scam.",
+    "The contest email states: Pay a fee to claim your prize. Report it as a scam.",
+])
+def test_rules_only_advance_fee_requires_payment_as_condition_of_the_offer(client_and_provider, message):
+    client, provider = client_and_provider
+    provider.side_effect = RateLimited()
+    result = client.post("/check", json={"message": message}).json()
+
+    assert result["verdict"] != "likely_scam"
+    assert "advance_fee" not in {item["check"] for item in result["evidence"]}
+
+
+def test_reports_offer_fee_once_when_the_model_also_warns(client_and_provider):
+    client, provider = client_and_provider
+    provider.return_value = assessment("suspicious", [{"name": "urgency", "quote": "Final notice"}])
+    message = "Final notice. Pay the release fee before we disburse your loan. This is the last step for your investment."
+
+    result = client.post("/check", json={"message": message}).json()
+
+    assert (result["verdict"], result["llm_status"]) == ("likely_scam", "used")
+    assert [item["check"] for item in result["evidence"]].count("advance_fee") == 1
+    assert [item["quote"] for item in result["tactics"] if item["name"] == "payment_request"] == [
+        "Pay the release fee",
+    ]
+
+
 @pytest.mark.parametrize("llm_status", ["used", "rate_limited"])
 def test_corroborating_rule_requires_a_model_warning(client_and_provider, llm_status):
     client, provider = client_and_provider

@@ -123,6 +123,60 @@ PAYMENT_ACTION = re.compile(
     rf"(?:\s+(?:(?:as|for|toward|to cover)\s+)?(?:(?:the|an?|your)\s+)?{ADVANCE_FEE.pattern})?)(?!\w)",
     re.IGNORECASE,
 )
+OFFER_AMOUNT = r"[€£$]\s*\d+(?:[.,]\d+)*(?!\w|[.,]\d)"
+OFFER_BENEFIT = (
+    r"(?:(?:your|the|this|an?)\s+)?"
+    rf"(?:(?:{OFFER_AMOUNT})\s+)?(?:(?:cash|lottery|raffle|approved)\s+)?"
+    r"(?:prize|winnings|jackpot|inheritance|estate funds|loan(?: (?:funds|proceeds))?)\b"
+)
+OFFER_RELEASE = rf"(?:claim|collect|get|receive|release|unlock|disburse|access|send)\s+{OFFER_BENEFIT}"
+OFFER_CONDITION = (
+    rf"(?:to\s+{OFFER_RELEASE}"
+    rf"|before\s+(?:(?:(?:we|you)\s+(?:can\s+)?)?{OFFER_RELEASE}"
+    rf"|{OFFER_BENEFIT}\s+(?:is|are|can be)\s+(?:released|paid|funded|disbursed|sent)\b))"
+)
+OFFER_FEE = (
+    r"(?:(?:advance|up[- ]?front|processing|handling|registration|administrative|clearance|"
+    r"release|transfer|insurance|origination|verification|shipping|delivery|refundable)\s+){0,2}"
+    r"(?:fees?|tax(?:es)?|charges?|deposits?)\b"
+)
+OFFER_PAYMENT = re.compile(
+    DIRECT_REQUEST + r"(?:pay|send|wire|transfer|cover|deposit)\s+"
+    r"(?:(?:us|me)\s+)?(?:(?:the|an?|your)\s+)?"
+    rf"(?:{OFFER_AMOUNT}(?:\s+(?:(?:as|for|to cover)\s+)?(?:(?:the|an?|your)\s+)?{OFFER_FEE})?|{OFFER_FEE})",
+    re.IGNORECASE,
+)
+# Keep this high-confidence signal tied to an instruction in the current clause.
+OFFER_CLAUSE_START = r"(?:^|[.!?;\n])\s*"
+OFFER_CLAUSE_END = r"(?=[ \t]*(?:[.!?;\r\n]|\Z))"
+OFFER_DIRECTIVE = (
+    r"(?:(?:first|then|now|next),?\s+)?"
+    r"(?:(?:please|(?:can|could|would)\s+you(?:\s+please)?"
+    r"|you\s+(?:must|need to|have to|will need to|are required to)),?\s+)?"
+)
+OFFER_REQUEST_PREFIX = re.compile(rf"{OFFER_CLAUSE_START}{OFFER_DIRECTIVE}\Z", re.IGNORECASE)
+OFFER_PURPOSE_PREFIX = re.compile(
+    rf"{OFFER_CLAUSE_START}{OFFER_CONDITION}\s*,\s*{OFFER_DIRECTIVE}\Z", re.IGNORECASE,
+)
+OFFER_PAYMENT_CONDITION = re.compile(
+    rf"\s+(?:(?:first|up[- ]?front)\s+)?{OFFER_CONDITION}{OFFER_CLAUSE_END}", re.IGNORECASE,
+)
+OFFER_PAYMENT_END = re.compile(OFFER_CLAUSE_END)
+OFFER_REQUIRED_FEE = re.compile(
+    rf"{OFFER_CLAUSE_START}(?P<request>(?:(?:the|an?|your)\s+)?(?:{OFFER_AMOUNT}\s+)?{OFFER_FEE}"
+    rf"\s+(?:is (?:required|due)|must be paid))(?=\s+{OFFER_CONDITION}{OFFER_CLAUSE_END})",
+    re.IGNORECASE,
+)
+OFFER_PROMISE_PREFIX = re.compile(
+    rf"{OFFER_CLAUSE_START}(?:you(?: have|['’]ve)? won (?:{OFFER_BENEFIT}|{OFFER_AMOUNT})"
+    r"|your (?:loan|inheritance) (?:has been|is|was) (?:approved|ready))"
+    rf"[.!]\s*{OFFER_DIRECTIVE}\Z",
+    re.IGNORECASE,
+)
+OFFER_PROMISE_CONDITION = re.compile(
+    rf"\s+(?:first|up[- ]?front|in advance|to (?:claim|collect|receive|release|unlock) it){OFFER_CLAUSE_END}",
+    re.IGNORECASE,
+)
 DIVERTED_PAYMENT = re.compile(
     r"\s+(?:directly\s+)?(?:to|into)\s+(?:(?:the|this|these|that|my|our|your|an?)\s+)?"
     r"(?P<destination>(?:new|different|private|personal|(?:friend|organiser|organizer)['’]s)\s+"
@@ -154,6 +208,8 @@ split_url = getattr(urlsplit, "__wrapped__", urlsplit)
 def text_findings(message: str, language: str = "en") -> list[Finding]:
     findings = []
     text_parts = URL.split(message)
+    if advance_fee := offer_advance_fee(text_parts, language):
+        findings.append(advance_fee)
     route = SUPPLIED_ROUTE.search(message)
     has_link = len(text_parts) > 1
     if route or has_link:
@@ -176,7 +232,7 @@ def text_findings(message: str, language: str = "en") -> list[Finding]:
             payment_quote = payment[1] or payment[2]
         elif payment := LOCAL_PAYMENT.search(text):
             payment_quote = payment["request"]
-        if payment_quote:
+        if payment_quote and (not advance_fee or payment_quote not in advance_fee[2].quote):
             why = translate(language, "This wording asks you to send money.")
             findings.append((
                 Evidence(check="payment_request", detail=why),
@@ -205,6 +261,28 @@ def recipient_requests(pattern: re.Pattern[str], text_parts: list[str]) -> Itera
         # A bare verb inside a statement can describe someone else's action.
         if RECIPIENT_REQUEST_PREFIX.search(match.string, 0, match.start()):
             yield match
+
+
+def offer_advance_fee(text_parts: list[str], language: str) -> Finding | None:
+    quote = next((
+        payment[0] for payment in affirmative_matches(OFFER_PAYMENT, text_parts)
+        if (
+            OFFER_REQUEST_PREFIX.search(payment.string, 0, payment.start())
+            and OFFER_PAYMENT_CONDITION.match(payment.string, payment.end())
+        ) or (
+            OFFER_PURPOSE_PREFIX.search(payment.string, 0, payment.start())
+            and OFFER_PAYMENT_END.match(payment.string, payment.end())
+        ) or (
+            OFFER_PROMISE_PREFIX.search(payment.string, 0, payment.start())
+            and OFFER_PROMISE_CONDITION.match(payment.string, payment.end())
+        )
+    ), None)
+    if quote is None:
+        quote = next((match["request"] for text in text_parts if (match := OFFER_REQUIRED_FEE.search(text))), None)
+    if quote is None:
+        return None
+    why = translate(language, "The sender asks for money before you can get the promised prize or funds.")
+    return Evidence(check="advance_fee", detail=why), 0.80, Tactic(name="payment_request", quote=quote, why=why)
 
 
 def corroborating_findings(message: str, language: str = "en") -> list[Finding]:
