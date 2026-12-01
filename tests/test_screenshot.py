@@ -1,3 +1,4 @@
+import asyncio
 from base64 import b64encode
 from unittest.mock import AsyncMock
 
@@ -104,3 +105,42 @@ def test_missing_credentials_has_clear_error(screenshot_client, monkeypatch):
     assert response.status_code == 503
     assert "isn't set up" in response.json()["detail"]
     transport.assert_not_awaited()
+
+
+def test_overlapping_transcriptions_share_work_without_retaining_results(monkeypatch):
+    async def run():
+        started = asyncio.Event()
+        release = asyncio.Event()
+        image = bytearray(PNG)
+
+        async def transcribe(upload, mime):
+            started.set()
+            await release.wait()
+            assert upload == PNG
+            assert mime == "image/png"
+            return vision.CheckRequest(message=MESSAGE)
+
+        mock = AsyncMock(side_effect=transcribe)
+        monkeypatch.setattr(vision, "transcribe_screenshot", mock)
+        reader = vision.ScreenshotReader()
+        first = asyncio.create_task(reader.read(image))
+        await started.wait()
+        second = asyncio.create_task(reader.read(PNG, sender="Forwarded sender"))
+        await asyncio.sleep(0)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        image.clear()
+        release.set()
+
+        result = await second
+        assert (result.message, result.sender) == (MESSAGE, "Forwarded sender")
+        mock.assert_awaited_once()
+        assert reader.in_flight == {}
+
+        result = await reader.read(PNG)
+        assert result.sender is None
+        assert mock.await_count == 2
+        assert reader.in_flight == {}
+
+    asyncio.run(run())

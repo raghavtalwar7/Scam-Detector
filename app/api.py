@@ -15,7 +15,7 @@ from app.detector.contract import CheckRequest, CheckResponse
 from app.detector.llm import configured_assessor
 from app.detector.merge import detect
 from app.guardians import GuardianStore
-from app.vision import MAX_IMAGE_BYTES, ScreenshotError, read_screenshot
+from app.vision import MAX_IMAGE_BYTES, ScreenshotError, ScreenshotReader
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     load_dotenv(ROOT / ".env")
     app.state.assessor = configured_assessor()
+    app.state.screenshots = ScreenshotReader()
     app.state.telegram_webhook_secret = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
     app.state.telegram_bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     app.state.guardians = GuardianStore(Path(os.getenv("GUARDIAN_DB_PATH") or ROOT / "guardians.sqlite3"))
@@ -75,7 +76,7 @@ async def check_screenshot(request: Request, response: Response) -> Response | S
             if len(image) + len(chunk) > MAX_IMAGE_BYTES:
                 raise ScreenshotError(413, "Choose an image up to 2 MB.")
             image.extend(chunk)
-        payload = await read_screenshot(image)
+        payload = await request.app.state.screenshots.read(image)
     except ScreenshotError as error:
         return JSONResponse({"detail": str(error)}, status_code=error.status, headers=no_store)
     finally:

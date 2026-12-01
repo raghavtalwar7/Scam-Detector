@@ -24,7 +24,7 @@ from app.detector.contract import (
 from app.detector.llm import Assessor
 from app.detector.merge import DetectionResult, detect
 from app.guardians import GuardianStore
-from app.vision import MAX_IMAGE_BYTES, ScreenshotError, read_screenshot
+from app.vision import MAX_IMAGE_BYTES, ScreenshotError, ScreenshotReader
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -144,7 +144,9 @@ def download_photo(token: str, photo: PhotoSize) -> bytes:
     return image
 
 
-async def check_message(message: Message, assessor: Assessor, token: str) -> DetectionResult | str:
+async def check_message(
+    message: Message, assessor: Assessor, token: str, screenshots: ScreenshotReader,
+) -> DetectionResult | str:
     sender = message.forward_origin.original_sender() if message.forward_origin else None
     if message.photo:
         if not token:
@@ -152,7 +154,7 @@ async def check_message(message: Message, assessor: Assessor, token: str) -> Det
         photo = max(message.photo, key=lambda size: size.width * size.height)
         try:
             image = await run_in_threadpool(download_photo, token, photo)
-            payload = await read_screenshot(image, sender)
+            payload = await screenshots.read(image, sender)
         except ScreenshotError as error:
             return str(error)
     else:
@@ -268,7 +270,7 @@ async def telegram_webhook(request: Request) -> Response:
     text = await run_in_threadpool(guardian_command, message, state.guardians, bool(token))
     background = None
     if text is None:
-        result = await check_message(message, state.assessor, token)
+        result = await check_message(message, state.assessor, token, state.screenshots)
         if isinstance(result, str):
             text = result
         else:

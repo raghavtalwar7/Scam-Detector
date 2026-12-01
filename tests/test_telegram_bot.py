@@ -329,7 +329,7 @@ def test_forwarded_photo_is_downloaded_and_checked(telegram, monkeypatch):
 def test_oversize_photo_is_rejected_before_detection(telegram, monkeypatch, size_known):
     client, provider = telegram
     read = AsyncMock()
-    monkeypatch.setattr(bot, "read_screenshot", read)
+    monkeypatch.setattr(vision.ScreenshotReader, "read", read)
     fetch = bot.urlopen
     photo = {"file_id": "full"}
     if size_known:

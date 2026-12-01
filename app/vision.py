@@ -1,5 +1,7 @@
 import asyncio
+import hmac
 import os
+import secrets
 from base64 import b64encode
 
 import httpx
@@ -70,8 +72,37 @@ async def groq_transcription(key: str, mime: str, data: str) -> str:
     return choice["message"]["content"]
 
 
-async def read_screenshot(image: bytes | bytearray, sender: str | None = None) -> CheckRequest:
-    mime = image_type(image)
+class ScreenshotReader:
+    def __init__(self) -> None:
+        self.hash_key = secrets.token_bytes(32)
+        self.in_flight: dict[bytes, asyncio.Task[CheckRequest]] = {}
+
+    async def read(self, image: bytes | bytearray, sender: str | None = None) -> CheckRequest:
+        mime = image_type(image)
+        key = hmac.digest(self.hash_key, image, "sha256")
+        pending = self.in_flight.get(key)
+        if pending is None:
+            # The upload buffer can be cleared by its caller even if another caller is still waiting.
+            pending = asyncio.create_task(transcribe_screenshot(bytes(image), mime))
+            self.in_flight[key] = pending
+
+            def discard(task: asyncio.Task[CheckRequest]) -> None:
+                self.in_flight.pop(key, None)
+                if not task.cancelled():
+                    task.exception()  # All callers may have disconnected.
+
+            pending.add_done_callback(discard)
+
+        payload = await asyncio.shield(pending)
+        if sender is None:
+            return payload
+        try:
+            return CheckRequest(message=payload.message, sender=sender)
+        except ValidationError:
+            raise ScreenshotError(422, "The forwarded sender name is too long. Paste the message text.") from None
+
+
+async def transcribe_screenshot(image: bytes, mime: str) -> CheckRequest:
     provider = os.getenv("LLM_PROVIDER", "gemini").strip().lower()
     providers = []
     if provider == "gemini" and (key := os.getenv("GEMINI_API_KEY", "").strip()):
@@ -93,7 +124,7 @@ async def read_screenshot(image: bytes | bytearray, sender: str | None = None) -
             unreadable = True
             continue
         try:
-            return CheckRequest(message=text, sender=sender)
+            return CheckRequest(message=text)
         except ValidationError:
             raise ScreenshotError(422, "Crop the screenshot to the message or paste up to 8,000 characters.") from None
     if unreadable:
