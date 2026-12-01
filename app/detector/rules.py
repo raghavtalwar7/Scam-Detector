@@ -15,6 +15,8 @@ BRAND_DOMAINS = {
 BANK_HOST_NAMES = ("bankoftanzania", "bank-of-tanzania", "bot.go.tz")
 SUSPICIOUS_TLDS = {"top", "xyz", "click", "icu"}
 SENDER_LOOKALIKES = {"paypa1": "PayPal"}
+# Require an explicit country code to avoid interpreting a local number as NANP.
+PREMIUM_PHONE = re.compile(r"(?<![\w+])\+1[ -]?(?:900|\(900\))[ -]?[0-9]{3}[ -]?[0-9]{4}(?!\w|[ -][0-9])")
 SHORTENERS = {"bit.ly", "tinyurl.com", "t.co"}
 PAYMENT = re.compile(
     r"(?:^\s*|[.!?;:\n]\s*|\b(?:please|must|need to|required to)\s+)"
@@ -330,6 +332,15 @@ def url_findings(message: str, language: str = "en") -> list[Finding]:
                 Tactic(name="suspicious_link", quote=original_host, why=why),
             ))
     return findings
+
+
+def phone_finding(message: str, sender: str | None, language: str = "en") -> tuple[Evidence, float] | None:
+    if PREMIUM_PHONE.search(URL.sub("\n", message)) or PREMIUM_PHONE.fullmatch((sender or "").strip()):
+        return Evidence(
+            check="phone_pattern",
+            detail=translate(language, "A +1 900 number can charge extra for calls."),
+        ), 0.20
+    return None
 
 
 def sender_finding(sender: str | None, language: str = "en") -> tuple[Evidence, float] | None:

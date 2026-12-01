@@ -19,6 +19,7 @@ from app.detector.rules import (
     PARCEL,
     STRONG_SIGNAL_WEIGHT,
     corroborating_findings,
+    phone_finding,
     sender_finding,
     text_findings,
     url_findings,
@@ -90,9 +91,10 @@ def merge(
         (weight, finding.check, finding.detail): finding for finding, weight, _ in findings
     }
     evidence.update({(weight, finding.check, finding.detail): finding for finding, weight in links})
-    if sender_signal := sender_finding(sender, language):
-        finding, weight = sender_signal
-        evidence[weight, finding.check, finding.detail] = finding
+    for signal in (sender_finding(sender, language), phone_finding(message, sender, language)):
+        if signal:
+            finding, weight = signal
+            evidence[weight, finding.check, finding.detail] = finding
     strong_checks = {check for weight, check, _ in evidence if weight >= STRONG_SIGNAL_WEIGHT}
     rule_score = max((weight for weight, _, _ in evidence), default=0.0)
     if corroboration or len(strong_checks) >= 3:

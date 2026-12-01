@@ -38,6 +38,7 @@ def test_live_routes(client_and_provider):
     assert 'href="https://t.me/Secondlook_scamcheck_bot"' in page.text
     assert 'id="analysis-source"' in page.text
     assert 'id="aftermath"' in page.text
+    assert "I already clicked or paid" in page.text
     assert 'href="/static/style.css"' in page.text
     assert 'src="/static/check.js"' in page.text
     assert 'id="screenshot" type="file"' in page.text
@@ -79,6 +80,34 @@ def test_family_scam_grounds_highlights_and_caches_assessment(client_and_provide
     assert "saved number" in data["aftermath"][0]
     assert client.post("/check", json={"message": message}).json() == data
     provider.assert_awaited_once_with(message)
+
+
+@pytest.mark.parametrize(("scam_type", "scenario", "first_step"), [
+    ("parcel", "Your delivery is on hold.", "call your card provider using the number on your card"),
+    ("bank", "Your card has been locked.", "call your bank using the number on your card"),
+    ("family", "Hi Mum, this is my new number.", "Call your relative on their saved number"),
+    ("job", "Your job placement is about to expire.", "contact your bank or payment provider about the payment"),
+    ("crypto", "Send crypto to secure your investment.", "through its official app or website"),
+    ("unknown", "Please review this message.", "contact your bank or payment provider"),
+])
+def test_aftermath_checklist_by_type(client_and_provider, scam_type, scenario, first_step):
+    client, provider = client_and_provider
+    provider.return_value = assessment("suspicious", [{"name": "urgency", "quote": "Final notice"}], scam_type)
+    response = client.post("/check", json={"message": f"Final notice. {scenario}", "reply_language": "en"})
+    assert response.status_code == 200
+    payment_step, password_step, click_step = response.json()["aftermath"]
+    assert first_step in payment_step
+    assert "change it using the official app or website" in password_step
+    assert click_step == "If you only opened the page, close it."
+
+
+def test_aftermath_uses_general_checklist_without_model(monkeypatch):
+    monkeypatch.setattr(api, "configured_assessor", lambda: Assessor(None))
+    with TestClient(api.app) as client:
+        response = client.post("/check", json={"message": "Please review this message.", "reply_language": "en"})
+    assert response.status_code == 200
+    assert response.json()["analysis_source"] == "rules_only"
+    assert response.json()["aftermath"][0].startswith("If you shared payment details or sent money")
 
 
 @pytest.mark.parametrize("address", ["www.bot.go.tz", "https://www.bot.go.tz/", "www.tcra.go.tz", "www.paypal.com"])
@@ -379,6 +408,7 @@ def test_rate_limit_cools_down_but_rules_still_run(client_and_provider):
 
 @pytest.mark.parametrize("payload", [
     {"message": "   "}, {"message": "x" * 8001}, {"message": "hi", "sender": "x" * 257},
+    {"message": "hi", "sender": ["PayPa1"]},
 ])
 def test_invalid_input_is_rejected_before_assessment(client_and_provider, payload):
     client, provider = client_and_provider
@@ -400,6 +430,42 @@ def test_sender_evidence_is_local_and_does_not_supply_quotes(client_and_provider
         {"check": "sender_pattern", "detail": "The sender name resembles PayPal."},
     ]
     provider.assert_awaited_once_with(message)
+
+
+@pytest.mark.parametrize("payload", [
+    {"message": "Call +1 (900) 555-0123."},
+    {"message": "Your monthly statement is ready.", "sender": "+19005550123"},
+    {"message": "Call +1-900-555-0123.", "sender": "+19005550123"},
+])
+def test_premium_phone_evidence_omits_full_number(client_and_provider, payload):
+    client, provider = client_and_provider
+    provider.return_value = assessment("likely_safe")
+    response = client.post("/check", json={**payload, "reply_language": "en"})
+    assert response.status_code == 200
+    result = response.json()
+    assert result["evidence"] == [
+        {"check": "phone_pattern", "detail": "A +1 900 number can charge extra for calls."},
+    ]
+    assert result["tactics"] == []
+    assert result["score"] == 0.20
+
+
+@pytest.mark.parametrize("payload", [
+    {"message": "Your statement is ready."},
+    {"message": "Your statement is ready.", "sender": None},
+    {"message": "Your statement is ready.", "sender": " "},
+    {"message": "Call +1 800 555 0123.", "sender": "PayPal"},
+    {"message": "Call 900-555-0123.", "sender": "PayPa1 Support"},
+    {"message": "Call +1 900 555 012.", "sender": "+1 (900 555-0123"},
+    {"message": "Call +1 900 555 01234.", "sender": "+1 900 555 0123 456"},
+    {"message": "See https://example.com/+19005550123."},
+])
+def test_normal_and_malformed_contacts_supply_no_pattern_evidence(client_and_provider, payload):
+    client, provider = client_and_provider
+    provider.return_value = assessment("likely_safe")
+    response = client.post("/check", json=payload)
+    assert response.status_code == 200
+    assert response.json()["evidence"] == []
 
 
 def test_rule_parsing_does_not_cache_submitted_urls():
