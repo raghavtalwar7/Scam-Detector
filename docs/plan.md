@@ -105,6 +105,27 @@ Paste one row per Codex task, two or three a day; each becomes one PR. Effort is
 
 Optional: spend 10 minutes skimming 20 random rows of the eval set to catch wrong labels.
 
+## Phase 2: weeks 2 to 4
+
+The MVP, bot, guardian alert, deploy and eval were done in the first two days. Phase 2 deepens the product and runs a second full lifecycle loop driven by real-user feedback.
+
+| Week | Feature or task | Stage | Where | Effort |
+| --- | --- | --- | --- | --- |
+| 2 | Website redesign: calm, high-trust, large type, accessible for older adults | Design, Build | CLI | High |
+| 2 | Screenshot input: upload or forward an image, text extracted with Gemini vision | Build | CLI | Medium |
+| 2 | Link inspector: expand short links, show real destination, domain age via RDAP, Safe Browsing result | Build | Cloud | Medium |
+| 2 | Review, deploy notes and README polish | Review, Deploy | Cloud | Low |
+| 3 | Reply in the user's language (Dutch, Hindi, others) | Build | Cloud | Medium |
+| 3 | Report helper: ready-to-send report text for the bank, police or fraud helpdesk | Build | Cloud | Low |
+| 3 | Opt-in "Was this right?" feedback that adds hard cases to the eval set | Build, Test | Cloud | Medium |
+| 3 | Codex in GitHub Actions: weekly triage of eval regressions that opens a fix PR | Automate | Cloud | High |
+| 3 | Model and effort experiment: one task at low vs high effort, results recorded | Review | CLI | Varies |
+| 4 | Real-user week: 5 to 10 people use the bot; fix their disagreements | Understand, Test | CLI | High |
+| 4 | Final full eval and README results | Test | CLI | Medium |
+| 4 | Demo video, evidence pack, public post, submission | Deploy | You + Cloud | Low |
+
+Stretch goals: browser extension (right-click to check a message), shareable warning card for family groups, anonymous weekly scam-trend page with counts only.
+
 ## Evidence log and daily routine
 
 The log is worth 20 points. Codex appends one row to `docs/evidence-log.md` in every PR, copying model, effort and reason from the header line at the top of each task prompt (see AGENTS.md).
