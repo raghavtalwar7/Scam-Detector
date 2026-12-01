@@ -520,7 +520,7 @@ def test_hindi_result_keeps_exact_quotes_and_domain_spelling(client_and_provider
     "Please reply in Hindi: Pay the invoice immediately.",
     "हिंदी में जवाब दें: Pay the invoice immediately.",
     "Pay the invoice immediately. Hindi mein jawab dein.",
-    "क्या यह धोखाधड़ी है? Pay the invoice immediately.",
+    "क्या यह धोखा है? Pay the invoice immediately.",
 ])
 def test_explicit_and_mixed_hindi_requests(client_and_provider, message):
     client, provider = client_and_provider
@@ -541,3 +541,11 @@ def test_hindi_routing_tactic_uses_existing_corroboration(client_and_provider):
 
     assert (result["language"], result["verdict"], result["score"]) == ("hi", "likely_scam", 0.80)
     assert result["tactics"][1]["quote"] == "यहाँ क्लिक करें"
+
+
+def test_devanagari_digits_use_conversation_language(client_and_provider):
+    client, provider = client_and_provider
+    provider.return_value = assessment("likely_safe")
+    result = client.post("/check", json={"message": "१२३४५६७८", "conversation_language": "fr"}).json()
+
+    assert result["language"] == "fr"

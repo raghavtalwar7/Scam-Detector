@@ -38,6 +38,7 @@ REQUEST = re.compile(
     re.IGNORECASE,
 )
 GREETINGS = {"hello": "en", "hola": "es", "bonjour": "fr", "hallo": "de", "olá": "pt", "नमस्ते": "hi", "नमस्कार": "hi"}
+DEVANAGARI_LETTERS = re.compile(r"[अ-हक़-ॡॲ-ॿ]")
 LINK_OR_EMAIL = re.compile(r"(?:https?://)?[\w@-]+(?:\.[\w-]+)+(?:/[^\s]*)?", re.IGNORECASE)
 
 
@@ -80,7 +81,10 @@ def select_language(
     greeting = sample.casefold().strip("!?.¡¿। ")
     if greeting in GREETINGS:
         return GREETINGS[greeting], message
-    detected = language_detector().detect_language_of(sample) if sum(map(str.isalpha, sample)) >= 8 else None
+    # Devanagari letters distinguish Hindi from the other supported languages.
+    # Vowel marks do not count as letters, so short Hindi requests need a lower cutoff.
+    enough_text = sum(map(str.isalpha, sample)) >= 8 or len(DEVANAGARI_LETTERS.findall(sample)) >= 2
+    detected = language_detector().detect_language_of(sample) if enough_text else None
     language = next((code for code, (candidate, *_) in LANGUAGES.items() if candidate == detected), None)
     return language or supported_language(conversation) or "en", message
 

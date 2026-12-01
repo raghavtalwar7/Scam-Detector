@@ -443,7 +443,7 @@ def test_web_result_card_switches_language_and_sends_context(open_page, monkeypa
         expect(page.locator("#next-steps")).to_contain_text("Vérifiez ce que dit le message")
         assert received[-1]["conversation_language"] == "es"
 
-        page.locator("#message").fill("क्या यह धोखाधड़ी है? Pay the invoice immediately.")
+        page.locator("#message").fill("क्या यह धोखा है? Pay the invoice immediately.")
         page.get_by_role("button", name="Check message").click()
         expect(page.locator("#result")).to_have_attribute("lang", "hi")
         expect(page.locator("#verdict")).to_have_text("संदिग्ध")
