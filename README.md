@@ -30,9 +30,9 @@ Choose a PNG, JPEG, or WebP screenshot up to 2 MB in the web form, or send or fo
 
 ## Link checks
 
-The web app and Telegram bot show where public links lead, when their domains were registered if the registry publishes a date, and any Google Safe Browsing matches. Domains under 30 days old and flagged links can raise the risk score. Set `SAFE_BROWSING_KEY` to enable the free, non-commercial Safe Browsing check. Redirect and domain-age checks work without that key. [Safe Browsing API](https://developers.google.com/safe-browsing/v4) · [IANA RDAP bootstrap](https://data.iana.org/rdap/dns.json)
+The web app and Telegram bot show where public links lead, how old their domains are when the registry publishes a date, and whether Google Safe Browsing found a known threat. Domains under 30 days old and flagged links can raise the risk score. Unavailable checks are left out of the results. Set `SAFE_BROWSING_KEY` to enable the free, non-commercial Safe Browsing check. Redirect and domain-age checks work without that key. [Safe Browsing API](https://developers.google.com/safe-browsing/v4) · [IANA RDAP bootstrap](https://data.iana.org/rdap/dns.json)
 
-Redirect checks send HEAD requests only, follow at most five redirects, and stop after five seconds. The app skips private addresses and links containing credentials, query strings, or fragments. A site can still see a HEAD request. Leave out personal sign-in, unsubscribe, and confirmation links.
+Redirect checks send HEAD requests only, follow at most five redirects, and stop after five seconds. Addresses starting with `www.` use HTTPS. The app skips private addresses and links containing credentials, query strings, or fragments. A site can still see a HEAD request. Leave out personal sign-in, unsubscribe, and confirmation links.
 
 ## Deploy to Render
 
@@ -51,9 +51,9 @@ FastAPI serves the page at `/`, its CSS and JavaScript under `/static/`, and the
 
 ## Connect a Telegram bot
 
-1. Set `TELEGRAM_WEBHOOK_SECRET` on the FastAPI service to a random value using letters, numbers, `_`, or `-`. Set `TELEGRAM_BOT_TOKEN` to the token from BotFather to enable guardian alerts, then restart the service.
-2. Use your bot token to call Telegram's `setWebhook` method. Set `url` to the public HTTPS URL ending in `/telegram/webhook`, `secret_token` to the same secret, and `allowed_updates` to `["message"]`. Telegram sends the reply from the webhook response. [Telegram webhook documentation](https://core.telegram.org/bots/api#setwebhook)
-3. Open your bot in Telegram and send `/start` to see how messages are checked. Forward a text message, photo, or image file, or paste the message text, to get a reply in English. Photo checks also require `TELEGRAM_BOT_TOKEN` on the service so it can download the image.
+1. Set `TELEGRAM_WEBHOOK_SECRET` on the FastAPI service to a random value using letters, numbers, `_`, or `-`. Set `TELEGRAM_BOT_TOKEN` to the token from BotFather to enable typing status, reply buttons, screenshot downloads, and guardian alerts, then restart the service.
+2. Use your bot token to call Telegram's `setWebhook` method. Set `url` to the public HTTPS URL ending in `/telegram/webhook`, `secret_token` to the same secret, and `allowed_updates` to `["message", "callback_query"]`. Repeat this step for an existing webhook configured to receive only messages. [Telegram webhook documentation](https://core.telegram.org/bots/api#setwebhook)
+3. Open your bot in Telegram and send `/start`. Forward a text message or screenshot, or paste the text, to get a reply in English. Tap a button below the verdict for tips or to vote on the result.
 
 ### Set up guardian alerts
 
@@ -61,4 +61,4 @@ FastAPI serves the page at `/`, its CSS and JavaScript under `/static/`, and the
 2. Ask that person to open their own private chat with the bot and type `/link <code>`. Each chat can be part of one guardian link at a time.
 3. When the bot marks a message as a likely scam, it alerts your guardian with your Telegram first name and the scam type. The alert leaves out the submitted message. Either person can send `/unlink` to remove the link. You can also use `/unlink` to cancel an unused code.
 
-The guardian database stores only chat IDs and pending link codes in `guardians.sqlite3`. Set `GUARDIAN_DB_PATH` to use another writable location. On Render's Free plan, the database resets on redeploy or restart, so users will need to link again. [Render Free plan limits](https://render.com/docs/free)
+The guardian table stores chat IDs and pending link codes in `guardians.sqlite3`. The feedback table stores the verdict and vote. Set `GUARDIAN_DB_PATH` to use another writable location. On Render's Free plan, a redeploy or restart can erase guardian links and votes. [Render Free plan limits](https://render.com/docs/free)

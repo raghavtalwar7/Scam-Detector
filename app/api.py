@@ -1,3 +1,4 @@
+import asyncio
 import os
 from collections import OrderedDict
 from collections.abc import AsyncIterator
@@ -35,6 +36,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.telegram_bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     app.state.guardians = GuardianStore(Path(os.getenv("GUARDIAN_DB_PATH") or ROOT / "guardians.sqlite3"))
     app.state.alerted_updates = OrderedDict()
+    app.state.recent_votes = OrderedDict()
+    app.state.vote_lock = asyncio.Lock()
     async with httpx.AsyncClient(timeout=5, follow_redirects=False, trust_env=False) as client:
         app.state.links = configured_link_inspector(client)
         yield

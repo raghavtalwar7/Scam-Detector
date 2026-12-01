@@ -1,6 +1,7 @@
 import asyncio
 import ipaddress
 import json
+import logging
 import re
 import socket
 import ssl
@@ -11,12 +12,12 @@ import httpx
 import tldextract
 
 from app.detector.contract import Evidence
-from app.detector.rules import SHORTENERS, message_urls
+from app.detector.rules import SHORTENERS, message_urls, with_url_scheme
 
+logger = logging.getLogger(__name__)
 TIMEOUT = 5
 MAX_REDIRECTS = 5
 REDIRECTS = {301, 302, 303, 307, 308}
-LINK_CHECKS = {"link_destination", "domain_age", "flagged_url"}
 NETWORK_ERRORS = (OSError, ValueError, TimeoutError, httpcore.NetworkError, httpcore.TimeoutException,
                   httpcore.ProtocolError, httpx.HTTPError, httpx.InvalidURL)
 SUFFIXES = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None)
@@ -88,14 +89,19 @@ class LinkInspector:
                     visited.append(url)
                     status, location = await self.head(url, address)
                     if status not in REDIRECTS:
-                        return visited, status not in {405, 501}
+                        if status in {405, 501}:
+                            logger.warning("Link destination check unavailable (HTTP %s).", status)
+                            return visited, False
+                        return visited, True
                     if not location or len(visited) > MAX_REDIRECTS:
                         break
                     url = eligible_url(str(url.join(location)))
                     if url in visited:
                         break
-        except NETWORK_ERRORS:
-            pass
+        except NETWORK_ERRORS as error:
+            logger.warning("Link destination check unavailable (%s).", type(error).__name__)
+            return visited, False
+        logger.warning("Link destination check unavailable (incomplete redirect).")
         return visited, False
 
     async def rdap_registries(self) -> dict[str, str]:
@@ -124,9 +130,11 @@ class LinkInspector:
         ):
             data = bytearray()
             if response.status != 200:
+                logger.warning("Domain age check unavailable (HTTP %s).", response.status)
                 return {}
             async for chunk in response.aiter_stream():
                 if len(data) + len(chunk) > 256 * 1024:
+                    logger.warning("Domain age check unavailable (registry response too large).")
                     return {}
                 data.extend(chunk)
             return json.loads(data)
@@ -134,7 +142,8 @@ class LinkInspector:
     async def domain_age(self, domain: str, suffix: str) -> int | None:
         try:
             async with asyncio.timeout(TIMEOUT), self.slots:
-                base = (await self.rdap_registries()).get(suffix)
+                registries = await self.rdap_registries()
+                base = registries.get(suffix) or registries.get(suffix.rsplit(".", 1)[-1])
                 if base is None:
                     return None
                 record = await self.registry_record(f"{base.rstrip('/')}/domain/{domain}")
@@ -146,13 +155,13 @@ class LinkInspector:
                 if dates:
                     days = (datetime.now(UTC) - min(dates)).days
                     return days if days >= 0 else None
-        except (*NETWORK_ERRORS, LookupError, TypeError, AttributeError):
-            pass
+        except (*NETWORK_ERRORS, LookupError, TypeError, AttributeError) as error:
+            logger.warning("Domain age check unavailable (%s).", type(error).__name__)
         return None
 
-    async def flagged(self, urls: list[str]) -> set[str]:
+    async def flagged(self, urls: list[str]) -> set[str] | None:
         if not self.safe_browsing_key or not urls:
-            return set()
+            return None
         try:
             async with asyncio.timeout(TIMEOUT), self.slots:
                 flagged = set()
@@ -172,17 +181,17 @@ class LinkInspector:
                     response.raise_for_status()
                     flagged.update(match["threat"]["url"] for match in response.json().get("matches", []))
                 return flagged
-        except (*NETWORK_ERRORS, LookupError, TypeError, AttributeError):
-            return set()
+        except (*NETWORK_ERRORS, LookupError, TypeError, AttributeError) as error:
+            logger.warning("Safe Browsing check unavailable (%s).", type(error).__name__)
+            return None
 
     async def inspect(self, message: str) -> list[tuple[Evidence, float]]:
         eligible = {}
         evidence = []
         for raw in dict.fromkeys(message_urls(message)):
             try:
-                url = eligible_url(raw)
+                url = eligible_url(with_url_scheme(raw))
             except (ValueError, httpx.InvalidURL, IndexError):
-                evidence.append((Evidence(check="link_destination", detail="A link was skipped because its address is unsuitable for a preview."), 0.0))
                 continue
             eligible[url] = None
         traces = await asyncio.gather(*(self.trace(url) for url in eligible))
@@ -198,23 +207,37 @@ class LinkInspector:
             self.flagged(urls), *(self.domain_age(domain, suffix) for domain, suffix in domains.items()),
         )
         for original, (hops, complete) in zip(eligible, traces, strict=True):
+            if not complete:
+                continue
             first = original.raw_host.decode("ascii")
-            last = hops[-1].raw_host.decode("ascii") if hops else first
-            if complete and len(hops) > 1:
+            last = hops[-1].raw_host.decode("ascii")
+            if len(hops) > 1:
                 label = "Short link" if first in SHORTENERS else "Link"
                 detail = f"{label} from {first} goes to {last}."
-            elif complete:
-                detail = f"Link goes to {last}."
             else:
-                detail = f"Couldn't confirm where the link from {first} goes."
+                detail = f"Link goes to {last}."
             evidence.append((Evidence(check="link_destination", detail=detail), 0.0))
         for domain, age in zip(domains, ages, strict=True):
             if age is not None:
-                age_text = "today" if age == 0 else f"{age} {'day' if age == 1 else 'days'} ago"
+                if age >= 365:
+                    years = age // 365
+                    age_text = f"over {years} {'year' if years == 1 else 'years'} ago"
+                else:
+                    age_text = "today" if age == 0 else f"{age} {'day' if age == 1 else 'days'} ago"
                 evidence.append((
                     Evidence(check="domain_age", detail=f"{domain} was registered {age_text}."),
                     0.45 if age < 30 else 0.0,
                 ))
-        for host in sorted({httpx.URL(url).raw_host.decode("ascii") for url in urls if url in flagged}):
-            evidence.append((Evidence(check="flagged_url", detail=f"Google Safe Browsing flagged a link to {host}."), 0.85))
+        if flagged is not None:
+            hosts = {url: httpx.URL(url).raw_host.decode("ascii") for url in urls}
+            flagged_hosts = {hosts[url] for url in flagged if url in hosts}
+            for host in sorted(set(hosts.values())):
+                if host in flagged_hosts:
+                    evidence.append((Evidence(
+                        check="flagged_url", detail=f"Google Safe Browsing flagged a link to {host}.",
+                    ), 0.85))
+                else:
+                    evidence.append((Evidence(
+                        check="safe_browsing_clear", detail=f"Google Safe Browsing found no known threats for the checked links to {host}.",
+                    ), 0.0))
         return evidence

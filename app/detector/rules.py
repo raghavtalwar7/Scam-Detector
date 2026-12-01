@@ -4,12 +4,14 @@ from urllib.parse import urlsplit
 
 from app.detector.contract import Evidence, Tactic
 
-URL = re.compile(r"https?://[^\s<>\x22\x27]+", re.IGNORECASE)
+URL = re.compile(r"(?:https?://|(?<![\w@./-])www\.)[^\s<>\x22\x27]+", re.IGNORECASE)
 LOOKALIKES = {"paypa1.com": "paypal.com", "northw1nd.example": "northwind.example"}
 BRAND_DOMAINS = {
     "PostNL": ("postnl.nl", "postnl.be", "postnl.com"),
     "PayPal": ("paypal.com", "paypal.me", "paypalobjects.com"),
+    "Bank of Tanzania": ("bot.go.tz",),
 }
+BANK_HOST_NAMES = ("bankoftanzania", "bank-of-tanzania", "bot.go.tz")
 SUSPICIOUS_TLDS = {"top", "xyz", "click", "icu"}
 SENDER_LOOKALIKES = {"paypa1": "PayPal"}
 SHORTENERS = {"bit.ly", "tinyurl.com", "t.co"}
@@ -225,16 +227,49 @@ def message_urls(message: str) -> Iterator[str]:
     return (match.group().rstrip(".,;!?)]}") for match in URL.finditer(message))
 
 
-def url_findings(message: str) -> list[Finding]:
-    findings = []
-    for url in message_urls(message):
+def with_url_scheme(url: str) -> str:
+    return f"https://{url}" if url.lower().startswith("www.") else url
+
+
+def matches_domain(host: str, domain: str) -> bool:
+    return host == domain or host.endswith(f".{domain}")
+
+
+def official_address_reference(message: str, start: int, end: int) -> bool:
+    for link in URL.finditer(message):
+        raw = link[0].rstrip(".,;!?)]}")
+        if not (link.start() <= start < end <= link.start() + len(raw)):
+            continue
+        url = with_url_scheme(raw)
         try:
             parsed = split_url(url)
             host = (parsed.hostname or "").rstrip(".")
         except ValueError:
+            return False
+        # Compare with the whole address or hostname in the message, including any suffix.
+        if parsed.netloc.lower().rstrip(".") != host or not host:
+            return False
+        host_start = link.start() + len(parsed.scheme) + 3 - (len(url) - len(raw))
+        if (start, end) not in {
+            (link.start(), link.start() + len(raw)), (host_start, host_start + len(host)),
+        }:
+            return False
+        return host.endswith(".go.tz") or any(
+            matches_domain(host, domain) for domains in BRAND_DOMAINS.values() for domain in domains
+        )
+    return False
+
+
+def url_findings(message: str) -> list[Finding]:
+    findings = []
+    for url in message_urls(message):
+        try:
+            parsed = split_url(with_url_scheme(url))
+            host = (parsed.hostname or "").rstrip(".")
+        except ValueError:
             continue
         lookalike = next(
-            (domain for domain in LOOKALIKES if host == domain or host.endswith(f".{domain}")),
+            (domain for domain in LOOKALIKES if matches_domain(host, domain)),
             None,
         )
         original_host = parsed.netloc.rsplit("@", 1)[-1].split(":", 1)[0].rstrip(".")
@@ -252,8 +287,9 @@ def url_findings(message: str) -> list[Finding]:
                 Tactic(name="obscured_link", quote=original_host, why="This short link hides where it goes."),
             ))
         for brand, official_domains in BRAND_DOMAINS.items():
-            if brand.lower() in host and not any(
-                host == domain or host.endswith(f".{domain}") for domain in official_domains
+            names = BANK_HOST_NAMES if brand == "Bank of Tanzania" else (brand.lower(),)
+            if any(name in host for name in names) and not any(
+                matches_domain(host, domain) for domain in official_domains
             ):
                 why = f"This address uses the {brand} name outside its official domains."
                 findings.append((

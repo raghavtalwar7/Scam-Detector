@@ -16,8 +16,9 @@ The Blueprint installs `requirements.txt` and starts Uvicorn on the port Render 
 | `GROQ_API_KEY` | Enables Groq analysis, including fallback when Gemini is selected and unavailable. |
 | `LLM_PROVIDER` | Selects the model provider order. |
 | `TELEGRAM_WEBHOOK_SECRET` | Lets the server verify that Telegram sent a webhook request. |
-| `TELEGRAM_BOT_TOKEN` | Lets the server send guardian alerts through Telegram. |
-| `GUARDIAN_DB_PATH` | Optionally chooses a writable path for the guardian SQLite database. |
+| `TELEGRAM_BOT_TOKEN` | Enables typing status, reply buttons, screenshot downloads, and guardian alerts. |
+| `GUARDIAN_DB_PATH` | Optionally chooses a writable path for guardian links and feedback votes. |
+| `SAFE_BROWSING_KEY` | Enables the free Google Safe Browsing link check. |
 | `PORT` | Supplied by Render for the web service. |
 
 The default provider order is Gemini followed by Groq when both keys are configured. Selecting Groq uses Groq alone. The detector uses local rules when it has no usable model assessment.
@@ -25,15 +26,21 @@ The default provider order is Gemini followed by Groq when both keys are configu
 ## Telegram webhook
 
 1. Create a bot with BotFather and keep its token private. Add the token and a randomly generated webhook secret to the Render service. Use letters, digits, underscores, or hyphens for the webhook secret.
-2. Use the bot token to call Telegram's `setWebhook` method. Pass the service's public HTTPS URL ending in `/telegram/webhook` as `url`. Set `secret_token` to the same webhook secret as the server and include `message` in `allowed_updates`.
-3. Check `getWebhookInfo` for the expected URL and any delivery errors. Open the bot in Telegram, send `/start`, and submit a synthetic message to verify the reply. [Telegram Bot API](https://core.telegram.org/bots/api#setwebhook)
+2. Use the bot token to call Telegram's `setWebhook` method. Pass the service's public HTTPS URL ending in `/telegram/webhook` as `url`. Set `secret_token` to the same webhook secret as the server and set `allowed_updates` to `["message", "callback_query"]`. Update existing webhooks that receive only messages.
+3. Check `getWebhookInfo` for the expected URL, update types, and any delivery errors. Open the bot in Telegram, send `/start`, and submit a synthetic message. Tap the advice and feedback buttons to verify that the bot edits its reply. [Telegram Bot API](https://core.telegram.org/bots/api#setwebhook)
 
 To test a guardian alert, send `/guardian` in one private bot chat and use `/link <code>` in the other. Submit a synthetic message that receives a **Likely a scam** verdict. The linked guardian should receive an alert with the submitter's first name and scam type. Either chat can send `/unlink` to end the link.
+
+## Link check troubleshooting
+
+A December 1, 2026 check of the Render service reached `https://www.bot.go.tz/`. The explicit `http://` form could not confirm a destination, and a direct HTTP probe timed out. The bank's HTTPS homepage returned HTTP 404 to HEAD and HTTP 200 to GET. The inspector uses HEAD to identify the destination and continues to check domain age and reputation separately. It logs failures by check type without recording the address.
+
+The Tanzania registry lists `bot.go.tz` as registered on July 24, 2009. The inspector sends the full domain to the `tz` registry, even though its public suffix is `go.tz`. Tanzania reserves `go.tz` for government entities. A reference to the real address alone does not establish impersonation or verify the sender. [Bank of Tanzania](https://www.bot.go.tz/) · [Tanzania registry record](https://rdap.tznic.or.tz/domain/bot.go.tz) · [TCRA domain rules](https://tcra.go.tz/faq)
 
 ## Known limits
 
 - Render spins down a free web service after 15 minutes without inbound traffic. The first request after a break may take about a minute. Telegram replies can also be delayed while the service starts. [Render free plan limits](https://render.com/docs/free)
-- Render's free filesystem is ephemeral. Deploys, restarts, and spin-downs can erase guardian links and pending codes. Users can run the linking flow again after a reset. [Render free plan limits](https://render.com/docs/free)
+- Render's free filesystem is ephemeral. Deploys, restarts, and spin-downs can erase guardian links, pending codes, and feedback votes. Users can run the linking flow again after a reset. [Render free plan limits](https://render.com/docs/free)
 - Free model quotas can limit availability. The detector falls back to local rules when neither configured provider returns a usable assessment.
 
 Screenshot checks require a configured image-capable provider and accept images up to 2 MB. Telegram photo checks also need the bot token to download the image. When image extraction is unavailable, users can paste the text instead.

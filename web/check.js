@@ -357,7 +357,7 @@ function showResult(message, data, fromScreenshot) {
   byId("preview-heading").textContent = fromScreenshot ? "Text from your screenshot" : "Your message";
   const tactics = data.tactics.filter(({ name, quote }) => labels[name] && quote && message.includes(quote));
   highlight(message, tactics);
-  const linkCheckTypes = new Set(["link_destination", "domain_age", "flagged_url"]);
+  const linkCheckTypes = new Set(["link_destination", "domain_age", "flagged_url", "safe_browsing_clear"]);
   const linkChecks = data.evidence.filter(({ check }) => linkCheckTypes.has(check));
   const otherEvidence = data.evidence.filter(({ check }) => !linkCheckTypes.has(check));
   const hasClues = renderClues(tactics, otherEvidence);

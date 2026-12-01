@@ -47,6 +47,23 @@ class DetectionResult(CheckResponse):
     scam_type: ScamType = Field(exclude=True)
 
 
+def next_steps_for(verdict: Verdict) -> list[str]:
+    if verdict == "likely_safe":
+        return ["Check independently before sending money or sharing private information."]
+    return [
+        "Pause before replying, opening links, paying, or sharing details.",
+        "Check the claim using an official app or a number you already know.",
+    ]
+
+
+def aftermath_for(scam_type: ScamType) -> list[str]:
+    return [
+        AFTERMATH_FIRST[scam_type],
+        "If you entered a password, change it using the official app or website.",
+        "If you only opened the page, close it.",
+    ]
+
+
 async def detect(
     payload: CheckRequest, assessor: Assessor, inspector: LinkInspector | None = None,
 ) -> DetectionResult:
@@ -100,11 +117,6 @@ def merge(
                 name=span.name, quote=quote, why=EXPLANATIONS[span.name],
             )
 
-    next_steps = ["Check the claim using an official app or a number you already know."]
-    if verdict == "likely_safe":
-        next_steps = ["Check independently before sending money or sharing private information."]
-    else:
-        next_steps.insert(0, "Pause before replying, opening links, paying, or sharing details.")
     scam_type = assessment.scam_type if assessment else "unknown"
     if scam_type == "unknown" and PARCEL.search(message):
         scam_type = "parcel"
@@ -116,10 +128,6 @@ def merge(
         scam_type=scam_type,
         tactics=sorted(tactics.values(), key=lambda tactic: (message.index(tactic.quote), tactic.name)),
         evidence=[evidence[key] for key in sorted(evidence, key=lambda key: (-key[0], key[1], key[2]))],
-        next_steps=next_steps,
-        aftermath=[
-            AFTERMATH_FIRST[scam_type],
-            "If you entered a password, change it using the official app or website.",
-            "If you only opened the page, close it.",
-        ],
+        next_steps=next_steps_for(verdict),
+        aftermath=aftermath_for(scam_type),
     )

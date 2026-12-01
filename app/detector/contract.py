@@ -36,7 +36,7 @@ class Tactic(BaseModel):
 
 class Evidence(BaseModel):
     check: Literal[
-        "flagged_url", "lookalike_domain", "sender_mismatch",
+        "flagged_url", "safe_browsing_clear", "lookalike_domain", "sender_mismatch",
         "obscured_url", "link_destination", "domain_age", "phone_pattern", "sender_pattern",
         "payment_request", "urgency", "brand_impersonation", "suspicious_tld",
         "account_lure", "reward_lure",
