@@ -6,9 +6,11 @@
 
 Second Look checks messages for signs of a scam, explains what it found, and suggests what to do next.
 
+[Watch the two-minute demo (MP4)](docs/media/second-look-demo.mp4?raw=true) for the web check, recovery advice, and Telegram guardian setup.
+
 ## Results
 
-In a 460-message test, Second Look warned about 244 of 250 scams (97.6%) and marked 170 as "likely scam" (68.0%). It gave 3 "likely scam" false alarms among 210 legitimate messages. Another 25 legitimate messages received a "suspicious" warning.
+In the latest published hybrid evaluation (460 messages), Second Look warned about 244 of 250 scams (97.6%) and marked 170 as "likely scam" (68.0%). It gave 3 "likely scam" false alarms among 210 legitimate messages. Another 25 legitimate messages received a "suspicious" warning.
 
 | Warning counted as positive | Precision | Recall |
 | --- | ---: | ---: |
@@ -18,7 +20,9 @@ In a 460-message test, Second Look warned about 244 of 250 scams (97.6%) and mar
 - **Public datasets (300 messages).** Warned about 145 of 150 scams (96.7%) and gave no "likely scam" false alarms among 150 legitimate messages.
 - **Synthetic test messages (160 messages).** Warned about 99 of 100 scams (99.0%) and gave 3 "likely scam" false alarms among 60 legitimate examples.
 
-These figures describe the evaluation set. [Full evaluation report](eval/reports/latest.md)
+These figures describe the evaluation set. [Full hybrid evaluation report](eval/reports/latest.md)
+
+The current rules-only evaluation covers 470 messages. Strict precision and recall were 100.00% and 2.34%. Counting suspicious warnings as well, precision was 96.88% and recall was 12.11%. At that broader cutoff, precision and recall were 100.00% and 12.67% on the 300 public messages and 92.31% and 11.32% on the 170 synthetic messages. [Rules-only results by source](docs/stages/09-effort-experiment.md#evaluation-results)
 
 ## Run locally
 
