@@ -32,6 +32,12 @@ The default provider order is Gemini followed by Groq when both keys are configu
 
 To test a guardian alert, send `/guardian` in one private bot chat and use `/link <code>` in the other. Submit a synthetic message that receives a **Likely a scam** verdict. The linked guardian should receive an alert with the submitter's first name and scam type. Either chat can send `/unlink` to end the link.
 
+## Deployment smoke test
+
+On December 2, 2026, the live Render service returned HTTP 200 from `GET /health`. In Chromium, the parcel example produced a **Likely a scam** result, highlighted phrases from the message, and displayed the recovery checklist. A direct `POST /check` returned the same verdict for the synthetic parcel message.
+
+Telegram reported that the bot's active webhook points to the Render service and accepts messages and button callbacks. In a live test with two accounts, the sender received a **Likely a scam** reply for a parcel redelivery message. The linked guardian received a private parcel-delivery alert that omitted the submitted message.
+
 ## Link check troubleshooting
 
 A December 1, 2026 check of the Render service reached `https://www.bot.go.tz/`. The explicit `http://` form could not confirm a destination, and a direct HTTP probe timed out. The bank's HTTPS homepage returned HTTP 404 to HEAD and HTTP 200 to GET. The inspector uses HEAD to identify the destination and continues to check domain age and reputation separately. It logs failures by check type without recording the address.
