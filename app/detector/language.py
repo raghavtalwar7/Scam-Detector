@@ -14,6 +14,7 @@ LANGUAGES = {
     "de": (Language.GERMAN, "German", "Deutsch", "allemand", "alemán", "alemão", "जर्मन"),
     "pt": (Language.PORTUGUESE, "Portuguese", "português", "portugués", "portugais", "Portugiesisch", "पुर्तगाली"),
     "hi": (Language.HINDI, "Hindi", "हिंदी", "हिन्दी"),
+    "nl": (Language.DUTCH, "Dutch", "Nederlands", "néerlandais", "neerlandés", "Niederländisch"),
 }
 ALIASES = {name.casefold(): code for code, (_, *names) in LANGUAGES.items() for name in (code, *names)}
 NAMES = "|".join(map(re.escape, sorted(ALIASES, key=len, reverse=True)))
@@ -23,7 +24,7 @@ DIRECTIVE = re.compile(
     r"(?:(?:reply|respond|answer)(?:\s+to\s+me)?\s+in|"
     r"(?:responde|responda|contesta|conteste|responder|responda-me)\s+en|"
     r"(?:responda|responde|responder)\s+em|"
-    r"(?:réponds|répondez|répondre)(?:-moi)?\s+en|(?:antworte|antworten Sie)\s+auf)"
+    r"(?:réponds|répondez|répondre)(?:-moi)?\s+en|(?:antworte|antworten Sie)\s+auf|antwoord\s+in(?:\s+het)?)"
     rf"\s+(?P<language>{NAMES})"
     rf"|(?P<hindi_language>{NAMES})\s+(?:में\s+(?:जवाब|उत्तर)\s+(?:दीजिए|दें|दो)"
     r"|(?:mein|me)\s+(?:jawab|javaab)\s+(?:dijiye|dein|do)))"
@@ -33,11 +34,13 @@ DIRECTIVE = re.compile(
 )
 REQUEST = re.compile(
     r"\b(?:check|scam|analyse|analyze|vérifi(?:e[rz]?|er)|arnaque|estafa|revis(?:a|ar|e)|analiz(?:a|ar|e)|"
-    r"prüf\w*|betrug|golpe|verific\w*)\b"
+    r"prüf\w*|betrug|golpe|verific\w*|controleer|oplichting)\b"
     r"|(?:जाँच|जांच)\s+(?:कर|की)|(?:यह|ये|क्या).*?(?:धोखा|धोखाधड़ी|स्कैम|फ़र्ज़ी|फर्जी)",
     re.IGNORECASE,
 )
-GREETINGS = {"hello": "en", "hola": "es", "bonjour": "fr", "hallo": "de", "olá": "pt", "नमस्ते": "hi", "नमस्कार": "hi"}
+GREETINGS = {
+    "hello": "en", "hola": "es", "bonjour": "fr", "hallo": "de", "olá": "pt", "नमस्ते": "hi", "नमस्कार": "hi", "hoi": "nl",
+}
 DEVANAGARI_LETTERS = re.compile(r"[अ-हक़-ॡॲ-ॿ]")
 LINK_OR_EMAIL = re.compile(r"(?:https?://)?[\w@-]+(?:\.[\w-]+)+(?:/[^\s]*)?", re.IGNORECASE)
 

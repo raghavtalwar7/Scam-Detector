@@ -121,8 +121,8 @@ def read_examples(path: Path, limit: int | None = None) -> list[Example]:
             if not TAG.fullmatch(scam_type):
                 raise DatasetError(f"CSV line {line} requires a scam type slug.")
             prefix, _, name = source.partition(":")
-            if source != "synthetic" and not (prefix == "public" and TAG.fullmatch(name)):
-                raise DatasetError(f"CSV line {line} requires source public:<dataset> or synthetic.")
+            if source not in {"synthetic", "user-feedback"} and not (prefix == "public" and TAG.fullmatch(name)):
+                raise DatasetError(f"CSV line {line} requires source public:<dataset>, synthetic or user-feedback.")
             try:
                 request = CheckRequest(message=row[message_column], sender=row.get("sender") or None)
             except ValidationError:
@@ -330,6 +330,9 @@ def render_report(examples: list[Example], predictions: list[Prediction], mode: 
         "Specificity is the share that did not receive a flag at that cutoff.",
         "Scam types are the dataset's labels.",
         "Synthetic results describe performance on generated examples.",
+        *(["User-feedback results describe reviewed opt-in samples."] if any(
+            example.source == "user-feedback" for example in examples
+        ) else []),
         "The strict error lists rank false positives from highest score and false negatives from lowest score.",
         "Ties follow CSV order.", "", "## Detector coverage", "",
     ]
@@ -355,7 +358,7 @@ def main(argv: list[str] | None = None) -> int:
         description=__doc__,
         epilog=(
             "CSV columns are text, label (scam or legitimate), type (a slug), "
-            "source (public:<dataset> or synthetic), and optional sender. "
+            "source (public:<dataset>, synthetic or user-feedback), and optional sender. "
             "The aliases message and scam_type are also accepted."
         ),
     )

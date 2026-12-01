@@ -676,6 +676,13 @@ summary {
 .result-steps li + li { margin-top: .35rem; }
 .result-steps li::marker { font-weight: 800; }
 .share { padding-top: .4rem; }
+.report-body { padding: .5rem 1rem 1rem; }
+.report-body textarea { display: block; width: 100%; margin-bottom: .6rem; }
+.report-body h3 { margin-top: .8rem; }
+.report-body ul { padding-inline-start: 1.25rem; }
+.feedback-consent { display: flex; align-items: flex-start; gap: .55rem; }
+.feedback-consent input { flex: none; margin-top: .32rem; }
+.feedback-buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
 #copy-status:not(:empty), #copy-fallback { margin-top: .45rem; }
 
 .process {

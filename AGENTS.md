@@ -41,13 +41,13 @@ Every `quote` must be an exact substring of the input. Never claim certainty; us
 - Never commit secrets. Read keys from env vars: `LLM_PROVIDER`, `GEMINI_API_KEY` or `GROQ_API_KEY`, `TELEGRAM_BOT_TOKEN`, `SAFE_BROWSING_KEY`.
 - Zero cost is a hard constraint: use only free tiers. Do not add any paid service or dependency.
 - Free-tier LLMs are rate limited: cache LLM results by message hash, throttle eval runs, and fall back to rules-only verdicts on rate-limit errors.
-- Do not store user messages. Log only verdicts and scores, never message text.
+- Keep user messages out of persistent storage by default. Explicitly shared feedback may retain text only after phone numbers and emails are removed, in a separate table without account or chat details. Never log message text.
 - Mock all external APIs (OpenAI, Telegram, Safe Browsing) in tests; tests must run offline.
 - Keep the web page in plain HTML, CSS, and JavaScript. Up to two free Google Fonts families are permitted with system font fallbacks. No JavaScript frameworks or build step.
 - If an eval score drops by more than 5 points, say so in the PR description.
 - In each PR description, add the stage, what changed, and how it was tested.
 - Every PR description must include `Closes #<issue>` for its task when one exists.
-- Eval data comes from public labelled datasets plus synthetic recent-style scams. Mark every row with a `source` column (`public:<dataset>` or `synthetic`) and report scores separately for each source. Never present synthetic results as real-world accuracy.
+- Eval data comes from public labelled datasets and synthetic recent-style scams. Private opt-in feedback may be used after manual review and labelling. Mark every row with a `source` column (`public:<dataset>`, `synthetic`, or `user-feedback`) and report scores separately for each source. Never present synthetic results as real-world accuracy.
 
 ## Evidence log (required on every task)
 Every task prompt starts with a header like:
@@ -62,7 +62,7 @@ As part of the same PR, append one row to `docs/evidence-log.md`:
 
 ## Review guidelines
 - Flag any secret, API key or token committed to the repo.
-- Flag any code that logs or stores user message text.
+- Flag any code that logs message text, persists it without explicit feedback consent, or stores opted-in text before removing phone numbers and emails.
 - Flag `quote` values in detector output that are not exact substrings of the input.
 - Flag new paid services or dependencies (zero-cost project).
 - Flag behaviour changes without tests, and tests that call real external APIs.

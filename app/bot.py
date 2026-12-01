@@ -6,6 +6,7 @@ from collections import OrderedDict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from hmac import compare_digest, digest
+from html import escape
 from http.client import HTTPException as HTTPClientError
 from sqlite3 import Error as SQLiteError
 from urllib.request import Request as TelegramRequest
@@ -23,14 +24,24 @@ from app.detector.language import reply_directive, translate
 from app.detector.links import LinkInspector
 from app.detector.llm import Assessor
 from app.detector.merge import DetectionResult, detect
+from app.feedback import (
+    FEEDBACK_EXPIRED,
+    FEEDBACK_FAILED,
+    FEEDBACK_PRIVACY,
+    FEEDBACK_PROMPT,
+    FEEDBACK_SHARED,
+)
 from app.guardians import GuardianStore
+from app.report import scam_report
 from app.telegram_reply import (
     NO_PREVIEWS,
     ReplyAction,
     edit_guidance,
     format_reply,
+    format_report,
     guidance,
     keyboard,
+    report_from_entities,
 )
 from app.vision import MAX_IMAGE_BYTES, ScreenshotError, ScreenshotReader
 
@@ -43,6 +54,11 @@ HELP = (
     "Try this example: Your parcel is on hold. Pay the delivery fee now.\n\n"
     "Remove private details before sharing. An AI service may receive your text or image. "
     "Public links may be checked with a safety service.\n\n"
+    "We keep message text out of our logs. A vote saves the verdict and your vote. In a private chat, "
+    "we hold a scrubbed copy in memory for up to 10 minutes so you can choose to share it after voting. "
+    "Only if you tap Yes, share message do we save the text with the verdict, vote and reply language, "
+    "without your Telegram ID. We remove phone numbers and emails. Other private details may remain. "
+    "Telegram keeps its own chat history.\n\n"
     "Send /guardian to set up alerts for someone you trust."
 )
 SCAM_TYPES: dict[ScamType, str] = {
@@ -197,7 +213,7 @@ def download_photo(token: str, photo: TelegramFile) -> bytes:
 async def check_message(
     message: Message, assessor: Assessor, token: str, screenshots: ScreenshotReader,
     inspector: LinkInspector | None, conversation_language: str | None = None,
-) -> DetectionResult | str:
+) -> tuple[DetectionResult, str] | str:
     sender = message.forward_origin.original_sender() if message.forward_origin else None
     document = message.document
     image_file: TelegramFile | None = None
@@ -227,7 +243,7 @@ async def check_message(
             except ScreenshotError as error:
                 return str(error)
         try:
-            return await detect(payload, assessor, inspector)
+            return await detect(payload, assessor, inspector), payload.message
         except Exception:  # noqa: BLE001 - detector errors can contain submitted text.
             return (
                 "I couldn't check this message. Try again later. "
@@ -307,10 +323,31 @@ async def handle_callback(query: CallbackQuery, state: State) -> dict:
         return {"method": "answerCallbackQuery", **answer, "text": "Please check the message again first."}
 
     target = {"chat_id": message.chat.id, "message_id": message.message_id}
-    # Keep bounded, opaque retry keys in memory. The feedback table holds verdicts and votes.
+    entities = [entity.model_dump() for entity in message.entities]
+    report_text = report_from_entities(message.text, entities)
+    # Keep bounded, opaque retry keys in memory for ordinary votes.
     key = digest(state.telegram_webhook_secret.encode(), f"{message.chat.id}:{message.message_id}".encode(), "sha256")
     voted = action.voted or key in state.recent_votes
-    if action.action in {"right", "wrong"}:
+    offer = state.feedback_offers.get(action.offer, message.chat.id)
+    if action.action == "share":
+        async with state.vote_lock:
+            offer = state.feedback_offers.get(action.offer, message.chat.id)
+            if not action.voted or not offer or offer.vote is None or offer.voted_message_id != message.message_id:
+                return {"method": "answerCallbackQuery", **answer, "text": translate(action.language, FEEDBACK_EXPIRED)}
+            try:
+                await run_in_threadpool(
+                    state.feedback.record, action.offer, offer.verdict, offer.vote, offer.language,
+                    offer.message, channel="telegram",
+                )
+            except SQLiteError:
+                logger.warning("Telegram shared feedback storage unavailable.")
+                return {"method": "answerCallbackQuery", **answer, "text": translate(action.language, FEEDBACK_FAILED)}
+            state.feedback_offers.discard(action.offer)
+        edit = {"method": "editMessageReplyMarkup", **target, "reply_markup": keyboard(
+            action.verdict, action.scam_type, action.view, voted=True, language=action.language, report_text=report_text,
+        )}
+        answer["text"] = translate(action.language, FEEDBACK_SHARED)
+    elif action.action in {"right", "wrong"}:
         async with state.vote_lock:
             if not voted and key not in state.recent_votes:
                 try:
@@ -323,9 +360,16 @@ async def handle_callback(query: CallbackQuery, state: State) -> dict:
                 state.recent_votes[key] = None
                 if len(state.recent_votes) > 1024:
                     state.recent_votes.popitem(last=False)
+                if offer and offer.verdict == action.verdict and offer.language == action.language:
+                    offer.vote = action.action
+                    offer.voted_message_id = message.message_id
         edit = {
             "method": "editMessageReplyMarkup", **target,
-            "reply_markup": keyboard(action.verdict, action.scam_type, action.view, voted=True, language=action.language),
+            "reply_markup": keyboard(
+                action.verdict, action.scam_type, action.view, voted=True, language=action.language,
+                offer=action.offer if offer else "", can_share=bool(offer and offer.vote),
+                report_text=report_text,
+            ),
         }
         answer["text"] = translate(action.language, "Thanks for your feedback.")
     else:
@@ -333,8 +377,12 @@ async def handle_callback(query: CallbackQuery, state: State) -> dict:
             return {"method": "answerCallbackQuery", **answer}
         edit = {
             "method": "editMessageText", **target,
-            **edit_guidance(message.text, [entity.model_dump() for entity in message.entities], action, action.action),
-            "reply_markup": keyboard(action.verdict, action.scam_type, action.action, voted, language=action.language),
+            **edit_guidance(message.text, entities, action, action.action),
+            "reply_markup": keyboard(
+                action.verdict, action.scam_type, action.action, voted, language=action.language,
+                offer=action.offer if offer else "", can_share=bool(offer and offer.vote),
+                report_text=report_text,
+            ),
         }
     if state.telegram_bot_token:
         await run_in_threadpool(telegram_request, state.telegram_bot_token, "answerCallbackQuery", answer)
@@ -369,20 +417,32 @@ async def telegram_webhook(request: Request) -> Response:
         user_id = message.sender.id if message.sender else None
         key = digest(secret.encode(), f"language:{message.chat.id}:{user_id}".encode(), "sha256")
         previous_language = state.reply_languages.get(key)
-        result = await check_message(
+        checked = await check_message(
             message, state.assessor, token, state.screenshots, state.links, previous_language,
         )
-        if isinstance(result, str):
-            text = result
+        if isinstance(checked, str):
+            text = checked
         else:
+            result, original = checked
             state.reply_languages[key] = result.language
             state.reply_languages.move_to_end(key)
             if len(state.reply_languages) > 1024:
                 state.reply_languages.popitem(last=False)
             text = format_reply(result)
+            if report := scam_report(result, original):
+                text += format_report(report)
             reply_options = {"parse_mode": "HTML", "link_preview_options": NO_PREVIEWS}
             if token:
-                reply_options["reply_markup"] = keyboard(result.verdict, result.scam_type, language=result.language)
+                offer = ""
+                if message.chat.type == "private":
+                    offer = state.feedback_offers.offer(message.chat.id, original, result.verdict, result.language)
+                    prompt = escape(translate(result.language, FEEDBACK_PROMPT))
+                    privacy = escape(translate(result.language, FEEDBACK_PRIVACY))
+                    text += f"\n\n<b>{prompt}</b>\n{privacy}"
+                reply_options["reply_markup"] = keyboard(
+                    result.verdict, result.scam_type, language=result.language, offer=offer,
+                    report_text=report.text if report else "",
+                )
             else:
                 title, body = guidance("steps", result.verdict, result.scam_type, result.language)
                 text += f"\n\n<b>{title}</b>\n{body}"
