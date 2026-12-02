@@ -32,11 +32,12 @@
   <main class="page-width">
     <div class="hero">
       <h1>Check before you click.</h1>
-      <p>Find out if a text, email, or screenshot looks like a scam.</p>
+      <p>Check texts, emails, and screenshots for UPI, KYC, courier, job, and “digital arrest” scams.</p>
+      <p class="fraud-help">Lost money? Call <a href="tel:1930">1930</a> now or report at <a href="https://cybercrime.gov.in/">cybercrime.gov.in</a>.</p>
       <div class="trust-strip">
         <span class="trust-icon" aria-hidden="true">✓</span>
-        <strong>Tested on 566 messages</strong>
-        <a href="https://github.com/raghavtalwar7/Scam-Detector#results">300 public · 266 synthetic</a>
+        <strong>Tested on 621 messages</strong>
+        <a href="https://github.com/raghavtalwar7/Scam-Detector#results">300 public · 321 synthetic</a>
       </div>
     </div>
 
@@ -53,7 +54,7 @@
 
         <div id="text-panel" role="tabpanel" aria-labelledby="text-tab">
           <label for="message">Paste the message</label>
-          <textarea id="message" rows="3" placeholder="Paste or type a text, email, or chat message here." autocomplete="off" spellcheck="false" aria-describedby="message-error" required></textarea>
+          <textarea id="message" rows="3" placeholder="Paste or type a text, email, or chat message here." autocomplete="off" spellcheck="false" aria-describedby="reply-language-hint message-error" required></textarea>
           <p class="field-error" id="message-error" role="alert"></p>
 
           <div class="examples" role="group" aria-labelledby="example-label">
@@ -95,6 +96,7 @@
 
         <div class="form-actions">
           <p class="form-note muted" id="privacy-note">
+            <span id="reply-language-hint">Reply language is detected from your message.</span><br>
             Remove passwords and codes. Sharing text as feedback is optional. <a href="#privacy">Privacy</a>
           </p>
           <button class="check-button" type="submit" aria-describedby="privacy-note" disabled><span id="check-label">Check message</span> <span id="check-arrow" aria-hidden="true">→</span></button>

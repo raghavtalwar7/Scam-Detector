@@ -99,7 +99,7 @@ def test_report_copy_and_opt_in_feedback_in_browser(open_page):
     check.click()
     page.get_by_text("Report this scam", exact=True).click()
     for link in report["links"]:
-        expect(page.get_by_role("link", name=link["label"])).to_have_attribute("href", link["url"])
+        expect(page.locator("#report-links").get_by_role("link", name=link["label"])).to_have_attribute("href", link["url"])
     expect(page.locator("#report-links")).to_contain_text("call 1930 immediately")
     expect(page.locator("#report-links")).to_contain_text("within 30 days through Chakshu")
     expect(page.locator("#report-links")).to_contain_text("official app")
@@ -134,6 +134,10 @@ def test_keyboard_check_announces_wait_and_renders_exact_phrases(open_page):
     message = "<img src=x> Pay right now. Pay right now. Pay RIGHT NOW."
     page.keyboard.press("Tab")
     expect(page.get_by_role("button", name="Dark mode")).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(page.get_by_role("link", name="1930", exact=True)).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(page.get_by_role("link", name="cybercrime.gov.in", exact=True)).to_be_focused()
     page.keyboard.press("Tab")
     expect(page.get_by_role("link", name="300 public", exact=False)).to_be_focused()
     page.keyboard.press("Tab")
@@ -511,3 +515,14 @@ def test_web_result_card_switches_language_and_sends_context(open_page, monkeypa
         expect(page.locator("#clues")).to_contain_text("Pay the invoice")
         expect(page.locator("#next-steps")).to_contain_text("जवाब देने, लिंक खोलने")
         assert received[-1]["conversation_language"] == "fr"
+
+        page.locator("#message").fill("உங்கள் பார்சல் இன்றே வரும்.")
+        page.get_by_role("button", name="Check message").click()
+        expect(page.locator("#result")).to_have_attribute("lang", "ta")
+        expect(page.locator("#verdict")).to_have_text("பாதுகாப்பானதாகத் தெரிகிறது")
+
+        page.locator("#message").fill("Kya yeh message asli hai?")
+        page.get_by_role("button", name="Check message").click()
+        expect(page.locator("#result")).to_have_attribute("lang", "hi-Latn")
+        expect(page.locator("#verdict")).to_have_text("Safe lagta hai")
+        assert received[-1]["conversation_language"] == "ta"

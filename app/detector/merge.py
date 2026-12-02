@@ -71,10 +71,10 @@ async def detect(
 ) -> DetectionResult:
     language, message = select_language(payload.message, payload.reply_language, payload.conversation_language)
     if inspector is None:
-        assessment, llm_status = await assessor.assess(message)
+        assessment, llm_status = await assessor.assess(message, language)
         return merge(message, assessment, payload.sender, llm_status=llm_status, language=language)
     (assessment, llm_status), links = await asyncio.gather(
-        assessor.assess(message), inspector.inspect(message, language),
+        assessor.assess(message, language), inspector.inspect(message, language),
     )
     return merge(message, assessment, payload.sender, llm_status=llm_status, links=links, language=language)
 
@@ -123,7 +123,7 @@ def merge(
             ):
                 continue
             tactics[span.name, quote] = Tactic(
-                name=span.name, quote=quote, why=translate(language, EXPLANATIONS[span.name]),
+                name=span.name, quote=quote, why=span.why or translate(language, EXPLANATIONS[span.name]),
             )
 
     scam_type = assessment.scam_type if assessment else "unknown"

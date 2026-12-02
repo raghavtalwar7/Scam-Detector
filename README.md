@@ -10,7 +10,7 @@ Second Look checks messages for signs of a scam, explains what it found, and sug
 
 ## Results
 
-The current rules-only evaluation covers 566 messages. The India sample contains 64 scam messages and 32 legitimate messages written for testing.
+The current rules-only evaluation covers 621 messages. The India sample contains 104 scam messages and 47 legitimate messages written for testing.
 
 The table counts both “likely a scam” and “suspicious” as warnings.
 
@@ -18,12 +18,12 @@ The table counts both “likely a scam” and “suspicious” as warnings.
 | --- | ---: | ---: |
 | Rules · public datasets | 20 / 150 | 0 / 150 |
 | Rules · original synthetic set | 12 / 106 | 1 / 64 |
-| Rules · synthetic India | 58 / 64 | 0 / 32 |
-| Hybrid · synthetic India | 64 / 64 | 0 / 32 |
+| Rules · synthetic India | 82 / 104 | 0 / 47 |
+| Earlier hybrid · original synthetic India sample | 64 / 64 | 0 / 32 |
 
-The rules marked 47 of the 64 synthetic India scams as “likely a scam”. [Full rules report](eval/reports/rules.md)
+The rules marked 66 of the 104 synthetic India scams as “likely a scam”. They warned on 24 of the 40 new scam examples. The 16 new misses were regional-language messages with no link. [Full rules report](eval/reports/rules.md)
 
-The hybrid detector marked 55 of the 64 synthetic India scams as “likely a scam”. Groq’s free tier returned assessments for 95 of the 96 fixtures. One fixture used local rules after a provider error. [India hybrid report](eval/reports/india-hybrid.md)
+On the original 96 India fixtures, the hybrid detector marked 55 of 64 scams as “likely a scam”. Groq’s free tier returned assessments for 95 fixtures. One fixture used local rules after a provider error. [Earlier India hybrid report](eval/reports/india-hybrid.md)
 
 The earlier hybrid evaluation covered 460 messages from the public datasets and the original synthetic set. Counting suspicious and likely-scam warnings, it caught 145 of 150 public scams and 99 of 100 original synthetic scams. [Earlier hybrid report](eval/reports/latest.md)
 
@@ -62,7 +62,9 @@ flowchart LR
 
 ## Reply languages
 
-Web results and Telegram scam-check replies support English, Spanish, French, German, Portuguese, Hindi, and Dutch. For a different reply language, put a request such as “Please reply in French:” before the message or on its own line. The web tab or Telegram chat uses the previous reply language when the latest message is unclear, and starts in English when there is no previous reply. The detector also recognises common Hinglish scam phrases. Clear Hinglish cues select a Hindi reply unless you request another language.
+Web results and Telegram scam-check replies support Hindi, Hinglish (Hindi in Latin script), Tamil, Telugu, Bengali, Marathi, Gujarati, Kannada, Malayalam and Punjabi (Gurmukhi), plus English, Spanish, French, German, Portuguese and Dutch. Second Look detects the script and uses language clues for Hindi, Marathi and Hinglish. Fixed replies are available offline, and message-specific model explanations use the selected language.
+
+To pick a language, put a request such as “Please reply in Tamil:” before the message or on its own line. When the language is unclear, the web tab or Telegram chat uses the previous reply language, starting in English.
 
 Likely scams and suspicious results include a copyable report and steps for India.
 

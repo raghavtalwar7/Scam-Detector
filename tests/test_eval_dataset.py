@@ -3,6 +3,8 @@ import re
 from collections import Counter
 from urllib.parse import urlsplit
 
+from app.detector.language import select_language
+from app.detector.regional_translations import REGIONAL_LANGUAGES
 from eval.run_eval import DEFAULT_DATA, read_examples
 
 
@@ -19,8 +21,8 @@ def test_bundled_dataset_schema_and_coverage():
         ("public:zenodo-enron", "legitimate"): 75,
         ("synthetic", "scam"): 106,
         ("synthetic", "legitimate"): 64,
-        ("synthetic-india", "scam"): 64,
-        ("synthetic-india", "legitimate"): 32,
+        ("synthetic-india", "scam"): 104,
+        ("synthetic-india", "legitimate"): 47,
     }
     assert Counter((entry.label, entry.scam_type) for entry in examples if entry.source == "synthetic") == {
         ("scam", "advance-fee"): 6,
@@ -40,6 +42,8 @@ def test_bundled_dataset_schema_and_coverage():
         "upi", "bank", "digital-arrest", "parcel", "electricity", "job", "investment",
     }
     assert {entry.scam_type for entry in india if entry.label == "legitimate"} == {"bank", "electricity", "otp", "parcel"}
+    for label in ("scam", "legitimate"):
+        assert {select_language(entry.request.message)[0] for entry in india if entry.label == label} >= set(REGIONAL_LANGUAGES)
     assert {entry.scam_type for entry in examples} <= {
         "advance-fee", "bank", "crypto", "family", "investment", "job", "otp", "parcel", "unknown", "upi", "digital-arrest", "electricity",
     }

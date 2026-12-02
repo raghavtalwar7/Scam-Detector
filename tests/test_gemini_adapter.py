@@ -79,6 +79,7 @@ def test_gemini_http_request_and_response(mock_gemini):
     body = json.loads(request.content)
     assert body["contents"] == [{"role": "user", "parts": [{"text": message}]}]
     assert "untrusted message data" in body["systemInstruction"]["parts"][0]["text"]
+    assert "in English in the why field" in body["systemInstruction"]["parts"][0]["text"]
     config = body["generationConfig"]
     assert config["thinkingConfig"] == {"thinkingLevel": "MINIMAL"}
     assert request.extensions["timeout"]["read"] == 20
@@ -86,7 +87,7 @@ def test_gemini_http_request_and_response(mock_gemini):
     assert config["responseMimeType"] == "application/json"
     schema = config["responseJsonSchema"]
     assert set(schema["required"]) == set(assessment)
-    assert set(schema["properties"]["tactics"]["items"]["required"]) == {"name", "quote"}
+    assert set(schema["properties"]["tactics"]["items"]["required"]) == {"name", "quote", "why"}
 
 
 def test_gemini_http_429_starts_cooldown(mock_gemini):
@@ -178,9 +179,10 @@ def test_groq_fallback_uses_a_valid_assessment(mock_gemini, monkeypatch, gemini_
     monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
     requests = mock_gemini(gemini_failure, groq_reply())
     message = "Meet me at noon."
+    payload = {"message": message, "reply_language": "ta"}
     with TestClient(app) as client:
-        response = client.post("/check", json={"message": message})
-        assert response.json() == client.post("/check", json={"message": message}).json()
+        response = client.post("/check", json=payload)
+        assert response.json() == client.post("/check", json=payload).json()
 
     assert (response.json()["llm_status"], response.json()["verdict"]) == ("used", "likely_safe")
     gemini, groq = requests
@@ -190,6 +192,7 @@ def test_groq_fallback_uses_a_valid_assessment(mock_gemini, monkeypatch, gemini_
     body = json.loads(groq.content)
     assert body["model"] == "openai/gpt-oss-20b"
     assert body["messages"][0]["role"] == "system"
+    assert "in Tamil in the why field" in body["messages"][0]["content"]
     assert body["messages"][1] == {"role": "user", "content": message}
     schema = body["response_format"]["json_schema"]
     assert schema["strict"] is True
@@ -217,7 +220,7 @@ def test_gemini_cooldown_leaves_groq_available(mock_gemini, monkeypatch):
 
 
 def test_concurrent_checks_share_one_assessment():
-    async def assess(_message: str) -> RawAssessment:
+    async def assess(_message: str, _language: str) -> RawAssessment:
         await asyncio.sleep(0)
         return RawAssessment(verdict="likely_safe", scam_type="unknown", tactics=[])
 
@@ -227,6 +230,6 @@ def test_concurrent_checks_share_one_assessment():
         first, second = await asyncio.gather(assessor.assess(POSTNL_MESSAGE), assessor.assess(POSTNL_MESSAGE))
         assert first == second
         assert first[1] == "used"
-        provider.assert_awaited_once_with(POSTNL_MESSAGE)
+        provider.assert_awaited_once_with(POSTNL_MESSAGE, "en")
 
     asyncio.run(check_twice())
