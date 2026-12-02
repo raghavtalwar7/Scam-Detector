@@ -19,6 +19,8 @@ def test_bundled_dataset_schema_and_coverage():
         ("public:zenodo-enron", "legitimate"): 75,
         ("synthetic", "scam"): 106,
         ("synthetic", "legitimate"): 64,
+        ("synthetic-india", "scam"): 64,
+        ("synthetic-india", "legitimate"): 32,
     }
     assert Counter((entry.label, entry.scam_type) for entry in examples if entry.source == "synthetic") == {
         ("scam", "advance-fee"): 6,
@@ -33,8 +35,13 @@ def test_bundled_dataset_schema_and_coverage():
         ("legitimate", "otp"): 20,
         ("legitimate", "parcel"): 20,
     }
+    india = [entry for entry in examples if entry.source == "synthetic-india"]
+    assert {entry.scam_type for entry in india if entry.label == "scam"} == {
+        "upi", "bank", "digital-arrest", "parcel", "electricity", "job", "investment",
+    }
+    assert {entry.scam_type for entry in india if entry.label == "legitimate"} == {"bank", "electricity", "otp", "parcel"}
     assert {entry.scam_type for entry in examples} <= {
-        "advance-fee", "bank", "crypto", "family", "investment", "job", "otp", "parcel", "unknown",
+        "advance-fee", "bank", "crypto", "family", "investment", "job", "otp", "parcel", "unknown", "upi", "digital-arrest", "electricity",
     }
     texts = [" ".join(entry.request.message.casefold().split()) for entry in examples]
     assert len(set(texts)) == len(examples)

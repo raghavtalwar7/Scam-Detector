@@ -38,6 +38,13 @@ REQUEST = re.compile(
     r"|(?:जाँच|जांच)\s+(?:कर|की)|(?:यह|ये|क्या).*?(?:धोखा|धोखाधड़ी|स्कैम|फ़र्ज़ी|फर्जी)",
     re.IGNORECASE,
 )
+HINGLISH = re.compile(
+    r"\b(?:ke liye|ho jaye(?:ga|gi)|ho jae(?:ga|gi)|kar diya jayega|aapke naam|"
+    r"yeh? (?:scam|fraud|asli|nakli)|kya (?:yeh?|karu|hai)|"
+    r"(?:approve|verify|update|join|pay|click|call) (?:karo|karein?)|"
+    r"(?:PIN|OTP|paise) (?:daalo|batao|bhejo|mat)|(?:paane|pane) ke liye)\b",
+    re.IGNORECASE,
+)
 GREETINGS = {
     "hello": "en", "hola": "es", "bonjour": "fr", "hallo": "de", "olá": "pt", "नमस्ते": "hi", "नमस्कार": "hi", "hoi": "nl",
 }
@@ -84,6 +91,8 @@ def select_language(
     greeting = sample.casefold().strip("!?.¡¿। ")
     if greeting in GREETINGS:
         return GREETINGS[greeting], message
+    if HINGLISH.search(sample):
+        return "hi", message
     # Devanagari letters distinguish Hindi from the other supported languages.
     # Vowel marks do not count as letters, so short Hindi requests need a lower cutoff.
     enough_text = sum(map(str.isalpha, sample)) >= 8 or len(DEVANAGARI_LETTERS.findall(sample)) >= 2

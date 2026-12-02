@@ -11,16 +11,19 @@ REPORT_TITLE = "Report this scam"
 REPORT_COPY = "Copy report"
 REPORT_COPIED = "Report copied."
 REPORT_SELECT = "Select and copy the report text."
-REPORT_PLACES = "Where to report in the Netherlands"
+REPORT_PLACES = "Where to report in India"
 REPORT_INTRO = "I received a message that may be a scam."
 REPORT_FLAGS = "Warning signs in the message"
-REPORT_BANK = "Call your bank using the number on your card."
-REPORT_POLICE = "Police online reporting forms"
+REPORT_BANK = "Call your bank using the number on your card or in its official app."
+REPORT_UPI = "Report fraud in your UPI app."
+REPORT_CYBERCRIME = "If you lost money or shared card, UPI or bank details, call 1930 immediately or report at"
+REPORT_CHAKSHU = "Report suspicious calls, SMS or WhatsApp messages within 30 days through Chakshu at"
 
 
 class ReportLink(BaseModel):
     label: str
     url: str
+    instruction: str
 
 
 class ScamReport(BaseModel):
@@ -29,6 +32,7 @@ class ScamReport(BaseModel):
     places: str
     links: list[ReportLink]
     bank: str
+    upi: str
 
 
 def scam_report(result: CheckResponse, message: str) -> ScamReport | None:
@@ -60,11 +64,10 @@ def scam_report(result: CheckResponse, message: str) -> ScamReport | None:
     return ScamReport(
         title=translate(language, REPORT_TITLE), text=text, places=translate(language, REPORT_PLACES),
         links=[
-            ReportLink(label="Fraudehelpdesk", url="https://www.fraudehelpdesk.nl/fraude-melden/"),
-            ReportLink(
-                label=translate(language, REPORT_POLICE),
-                url="https://www.politie.nl/aangifte-of-melding-doen/overzicht.html",
-            ),
+            ReportLink(label="cybercrime.gov.in", url="https://www.cybercrime.gov.in/",
+                       instruction=translate(language, REPORT_CYBERCRIME)),
+            ReportLink(label="sancharsaathi.gov.in", url="https://sancharsaathi.gov.in/",
+                       instruction=translate(language, REPORT_CHAKSHU)),
         ],
-        bank=translate(language, REPORT_BANK),
+        bank=translate(language, REPORT_BANK), upi=translate(language, REPORT_UPI),
     )

@@ -223,3 +223,19 @@ def test_rdap_request_is_pinned_and_reads_only_registry_json(monkeypatch):
             assert record == {"events": []}
 
     asyncio.run(run())
+
+
+def test_official_indian_domain_age_is_informational_but_reputation_still_counts(monkeypatch):
+    address = "https://indiapost.gov.in/"
+    monkeypatch.setattr(links, "public_address", AsyncMock(return_value=PUBLIC_IP))
+    monkeypatch.setattr(links.LinkInspector, "head", AsyncMock(return_value=(200, None)))
+    monkeypatch.setattr(links.LinkInspector, "domain_age", AsyncMock(return_value=3))
+    monkeypatch.setattr(links.LinkInspector, "flagged", AsyncMock(side_effect=[set(), {address}]))
+    monkeypatch.setattr(api, "configured_link_inspector", lambda client: links.LinkInspector(client, "fake-key"))
+    monkeypatch.setattr(api, "configured_assessor", lambda: Assessor(None))
+
+    with TestClient(api.app) as client:
+        for verdict in ("likely_safe", "likely_scam"):
+            result = client.post("/check", json={"message": "Track your parcel at indiapost.gov.in/"}).json()
+            assert result["verdict"] == verdict
+            assert "domain_age" in {item["check"] for item in result["evidence"]}

@@ -51,7 +51,7 @@ logger = logging.getLogger(__name__)
 HELP = (
     "Hi, I'm Second Look. I can help you spot signs of a scam.\n\n"
     "Forward a text message, paste it here, or send a screenshot up to 2 MB.\n"
-    "Try this example: Your parcel is on hold. Pay the delivery fee now.\n\n"
+    "Try this example: India Post says your parcel is on hold. Pay ₹49 to release it.\n\n"
     "Remove private details before sharing. An AI service may receive your text or image. "
     "Public links may be checked with a safety service.\n\n"
     "We keep message text out of our logs. A vote saves the verdict and your vote. In a private chat, "

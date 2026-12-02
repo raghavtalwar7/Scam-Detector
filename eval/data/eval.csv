@@ -729,3 +729,99 @@ You won the community raffle. Collect your prize at the library desk. There is n
 The estate covered the release fee. Your inheritance has already been sent.,legitimate,advance-fee,synthetic
 Your loan application is open. The fee estimate is for your records.,legitimate,advance-fee,synthetic
 Your loan funds were disbursed yesterday. The origination fee was deducted at closing.,legitimate,advance-fee,synthetic
+Paytm cashback is ready. Approve the UPI collect request to receive ₹780.,scam,upi,synthetic-india
+Refund team here. Accept my payment request and enter your UPI PIN to receive the refund.,scam,upi,synthetic-india
+"UPI seller refund: ₹1,750 paane ke liye collect request approve karo.",scam,upi,synthetic-india
+PhonePe se cashback lene ke liye UPI PIN daalo.,scam,upi,synthetic-india
+यूपीआई रिफंड तैयार है। पैसे पाने के लिए भुगतान अनुरोध मंज़ूर करें।,scam,upi,synthetic-india
+"Scan the QR for your prize and type your UPI PIN to get the ₹2,100 credit.",scam,upi,synthetic-india
+BHIM merchant adjustment: confirm the pending mandate to claim your cashback.,scam,upi,synthetic-india
+"The buyer says they sent ₹640, but the UPI collect request is waiting for your approval.",scam,upi,synthetic-india
+SBI: Your account will be blocked because KYC has expired. Update it here: https://sbi-verify.example/renew,scam,bank,synthetic-india
+HDFC account alert: Your KYC is overdue and your account will be frozen. Share your OTP to keep it working.,scam,bank,synthetic-india
+ICICI account band ho jayega. KYC update karo. Link par click karo: https://icici-kyc.example/start,scam,bank,synthetic-india
+Paytm wallet KYC expired. Call +91 90000 00001 to restore your access.,scam,bank,synthetic-india
+आपकी केवाईसी समाप्त हो गई है। खाता बंद होने से पहले लिंक खोलें https://kyc-update.example/,scam,bank,synthetic-india
+Aadhaar-linking alert: Your bank access will stop working today. Submit your card details.,scam,bank,synthetic-india
+SBI customer here? Log in at https://sbi.bank.in.user-check.example/ to renew your details.,scam,bank,synthetic-india
+HDFC: We noticed unusual activity. Verify your account through https://hdfcbnak-verification.example/,scam,bank,synthetic-india
+"ICICI: To finish activating your account, tell us your OTP.",scam,bank,synthetic-india
+SBI says your KYC profile is due for a refresh. Complete the form at https://customer-forms.example/,scam,bank,synthetic-india
+CBI notice: You are under digital arrest. Stay on the video call until we clear your case.,scam,digital-arrest,synthetic-india
+"Delhi Police: Your name appears in a money laundering case. Transfer ₹48,000 to the verification account.",scam,digital-arrest,synthetic-india
+CBI ka case aapke naam hai. Video call pe aao.,scam,digital-arrest,synthetic-india
+Customs: Your parcel contains narcotics. Deposit the security amount to stop the arrest.,scam,digital-arrest,synthetic-india
+Mumbai Police: An arrest warrant is open against your Aadhaar. Call +91 90000 00002 for clearance.,scam,digital-arrest,synthetic-india
+डिजिटल गिरफ्तारी का आदेश है। वीडियो कॉल पर रहें।,scam,digital-arrest,synthetic-india
+NCB reporting desk: An illegal parcel was booked with your ID. Join the WhatsApp call now.,scam,digital-arrest,synthetic-india
+TRAI: Your number is tied to a criminal case. Move your balance to the safe account.,scam,digital-arrest,synthetic-india
+A caller claiming to be the police says an FIR has been filed in your name and demands a private settlement.,scam,digital-arrest,synthetic-india
+Your Aadhaar has been used in a case. Do not disconnect this call until an officer says you can.,scam,digital-arrest,synthetic-india
+India Post: We couldn’t deliver your parcel. Pay ₹49 within 24 hours at https://indiapost-redelivery.example/pay,scam,parcel,synthetic-india
+Your shipment is held at customs. Pay the clearance fee to release it.,scam,parcel,synthetic-india
+Courier update: Parcel ruk gaya. Delivery fee pay karo at https://courier-clearance.example/,scam,parcel,synthetic-india
+Amazon shipment on hold. Send ₹85 to book redelivery at https://amaz0n-delivery.example/,scam,parcel,synthetic-india
+आपका पार्सल रोका गया है। पार्सल छुड़ाने के लिए शुल्क जमा करें।,scam,parcel,synthetic-india
+"AWB ending 0742: Customs clearance pending. Transfer INR 1,250 to release the shipment.",scam,parcel,synthetic-india
+India Post: We need your address again before delivery at https://indiap0st-track.example/,scam,parcel,synthetic-india
+Delivery missed today. A refundable redelivery charge of ₹18 is due at https://parcel-reattempt.example/,scam,parcel,synthetic-india
+Your electricity will be disconnected tonight. Call +91 90000 00003 to update the bill.,scam,electricity,synthetic-india
+"Power supply final notice: Pay ₹1,660 to prevent a cutoff. Open https://power-helpdesk.example/",scam,electricity,synthetic-india
+Bijli band ho jayegi. +91 90000 00004 par call karo.,scam,electricity,synthetic-india
+"Light ka bill adjust nahi hua. Bijli kat jayegi, payment pay karo.",scam,electricity,synthetic-india
+आज बिजली काट दी जाएगी। लिंक पर क्लिक करें https://bill-check.example/,scam,electricity,synthetic-india
+The electric connection will be cut off this evening unless you pay the reconnection fee.,scam,electricity,synthetic-india
+Electricity bill update: You are on today's disconnection list. Tap the link to cancel it.,scam,electricity,synthetic-india
+Bill is paid but your power meter will be disabled tonight. Speak with the agent on the number in this note.,scam,electricity,synthetic-india
+"Part-time review job: Earn ₹4,500 per day. Pay a refundable deposit to unlock the first batch.",scam,job,synthetic-india
+Online job: Rate these hotels and earn ₹400 per review. Join our Telegram group to begin.,scam,job,synthetic-india
+"Work from home and earn ₹8,000 daily. Deposit INR 800 as your training fee.",scam,job,synthetic-india
+Prepaid task group: Your commission is unlocked after you send the merchant deposit.,scam,job,synthetic-india
+Part time task se ₹1500 roz kamai. Registration fee pay karo.,scam,job,synthetic-india
+पार्ट टाइम काम में कमीशन मिलेगा। पहले जमा राशि भेजें।,scam,job,synthetic-india
+"Part-time tasks: Your last reward is pending. Pay ₹2,100 to finish today’s set and withdraw your commission.",scam,job,synthetic-india
+Like our videos for ₹250 per task. Message us on WhatsApp for the next round.,scam,job,synthetic-india
+"Data entry vacancies tonight, ₹900 per day, training provided. The recruiter wants a refundable registration charge.",scam,job,synthetic-india
+HR selection list: Your file is confirmed. Submit the onboarding payment to keep your place.,scam,job,synthetic-india
+Stock tips: Guaranteed returns if you join our VIP WhatsApp group and follow our calls.,scam,investment,synthetic-india
+"Trading desk: 12% daily profits. Transfer ₹25,000 to activate the plan.",scam,investment,synthetic-india
+"IPO group: For assured gains, deposit ₹12,000 today.",scam,investment,synthetic-india
+Crypto VIP group promises double in 3 days. Join our private Telegram now.,scam,investment,synthetic-india
+Share market profit pakka. WhatsApp pe join karo.,scam,investment,synthetic-india
+क्रिप्टो में पक्का मुनाफा। आज ही पैसे भेजें।,scam,investment,synthetic-india
+Intraday buy call: Subscribe to VIP tips for sure-shot profit.,scam,investment,synthetic-india
+"Pay INR 5,000 to our investment desk for guaranteed weekly profits.",scam,investment,synthetic-india
+We've saved you a slot in our trading circle. The app balance already shows a gain. A fee applies to withdrawing it.,scam,investment,synthetic-india
+“News desk” stock pick for tomorrow: send a screenshot of your brokerage balance for access.,scam,investment,synthetic-india
+"SBI: A/c XX4821 debited by ₹350.00 via UPI. If this wasn’t you, contact SBI through its official app.",legitimate,bank,synthetic-india
+"HDFC Bank: INR 2,450.00 credited to account ending 7814 by NEFT. Check your statement in the official app.",legitimate,bank,synthetic-india
+"ICICI Bank alert: Rs. 899.00 spent on card X4412 at a grocery store. If not you, call the number on your card immediately.",legitimate,bank,synthetic-india
+PhonePe: You received ₹420 from a saved contact. Check History for the receipt.,legitimate,bank,synthetic-india
+Paytm: UPI payment of ₹450 to your mobile provider succeeded. Ref 48260511.,legitimate,bank,synthetic-india
+"SBI: A/c X9123 credited INR 15,400. No action needed.",legitimate,bank,synthetic-india
+"HDFC Bank: Account XX6402 debited Rs 135 via IMPS. If unauthorised, block your card in the official app immediately.",legitimate,bank,synthetic-india
+"ICICI: Your card was blocked after you reported it lost. For help, visit icici.bank.in.",legitimate,bank,synthetic-india
+SBI notice: Please update your KYC in the official app or at your local branch.,legitimate,bank,synthetic-india
+"Paytm statement: ₹1,231.60 received via UPI today. Download the statement in the app.",legitimate,bank,synthetic-india
+Aapke SBI account mein ₹640 credit hue. Details SBI app mein dekhein.,legitimate,bank,synthetic-india
+PhonePe: The payment of ₹160 didn't go through. No money was debited.,legitimate,bank,synthetic-india
+Bill copy: Your electricity supply is due for scheduled maintenance. Service interruption from 10 AM to noon.,legitimate,electricity,synthetic-india
+HDFC Bank: Aadhaar linking received. You can track status at hdfc.bank.in.,legitimate,bank,synthetic-india
+SBI: 274186 is your OTP for login. Valid for 5 minutes. Do not share it.,legitimate,otp,synthetic-india
+HDFC Bank OTP 850317 for your card purchase of INR 299. Never share this code with anyone.,legitimate,otp,synthetic-india
+ICICI Bank: Your OTP for mobile sign-in is 644529. Expires within 5 minutes.,legitimate,otp,synthetic-india
+Paytm: 428192 is your OTP for device verification. Paytm will never ask you to share it.,legitimate,otp,synthetic-india
+"PhonePe login code 793405. If you did not request this, ignore this SMS. Never share the code.",legitimate,otp,synthetic-india
+Your SBI OTP is 458952. OTP kisi ko mat batao.,legitimate,otp,synthetic-india
+Amazon: 149372 is your verification code. Do not reply with the code.,legitimate,otp,synthetic-india
+आपका बैंक OTP 492816 है। इसे किसी के साथ साझा न करें।,legitimate,otp,synthetic-india
+ICICI: OTP 601831 is for an online purchase of ₹270 on your card. Enter the code in the app to confirm your own purchase.,legitimate,otp,synthetic-india
+"HDFC Bank: A security code was sent for your sign-in. If this was not you, check activity in your official app.",legitimate,otp,synthetic-india
+India Post: Speed Post article ending 458IN was delivered today at 14:25.,legitimate,parcel,synthetic-india
+Your India Post parcel is out for delivery. Track the article at indiapost.gov.in.,legitimate,parcel,synthetic-india
+Amazon India: Your order will arrive tomorrow. See details in the Amazon app.,legitimate,parcel,synthetic-india
+Your India Post parcel is ready for pickup at the branch. Bring photo ID.,legitimate,parcel,synthetic-india
+"Amazon: Your package is out for delivery. The cash on delivery total is ₹749, payable at delivery.",legitimate,parcel,synthetic-india
+India Post: Delivery was attempted today. We'll try again tomorrow. No fee is due.,legitimate,parcel,synthetic-india
+India Post: Your parcel was sent from Bengaluru this morning. It is expected on Thursday.,legitimate,parcel,synthetic-india
+Amazon delivery: Your parcel was left with reception. View the delivery photo in the app.,legitimate,parcel,synthetic-india

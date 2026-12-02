@@ -3,17 +3,35 @@ from collections.abc import Iterator
 from urllib.parse import urlsplit
 
 from app.detector.contract import Evidence, Tactic
+from app.detector.india import (
+    INDIA_BRAND_NAMES,
+    INDIA_BRANDS,
+    INDIA_LOOKALIKES,
+    PAY_AT_DELIVERY,
+    PHONE_ROUTE,
+    RUPEES,
+    india_findings,
+    routine_otp_or_transaction_notice,
+)
 from app.detector.language import translate
 
-URL = re.compile(r"(?:https?://|(?<![\w@./-])www\.)[^\s<>\x22\x27]+", re.IGNORECASE)
+# Match bare India brand and official namespace URLs without treating emails as links.
+BARE_INDIA_DOMAIN = (
+    r"(?<![\w@./-])(?:[\w-]+\.)*(?:[\w-]+\.(?:gov|bank)\.in|"
+    + "|".join(re.escape(domain) for domains in INDIA_BRANDS.values() for domain in domains)
+    + r")(?![\w@-]|\.[\w-])(?::[0-9]+)?(?:[/?#][^\s<>\x22\x27]*)?"
+)
+URL = re.compile(r"(?:https?://|(?<![\w@./-])www\.)[^\s<>\x22\x27]+|" + BARE_INDIA_DOMAIN, re.IGNORECASE)
 LOOKALIKES = {"paypa1.com": "paypal.com", "northw1nd.example": "northwind.example"}
 BRAND_DOMAINS = {
     "PostNL": ("postnl.nl", "postnl.be", "postnl.com"),
     "PayPal": ("paypal.com", "paypal.me", "paypalobjects.com"),
     "Bank of Tanzania": ("bot.go.tz",),
+    **INDIA_BRANDS,
 }
 BANK_HOST_NAMES = ("bankoftanzania", "bank-of-tanzania", "bot.go.tz")
 SUSPICIOUS_TLDS = {"top", "xyz", "click", "icu"}
+DECEPTIVE_INDIA_SUFFIX = re.compile(r"(?:^|\.)(?:gov|bank)\.in(?=\.)")
 SENDER_LOOKALIKES = {"paypa1": "PayPal"}
 # Require an explicit country code to avoid interpreting a local number as NANP.
 PREMIUM_PHONE = re.compile(r"(?<![\w+])\+1[ -]?(?:900|\(900\))[ -]?[0-9]{3}[ -]?[0-9]{4}(?!\w|[ -][0-9])")
@@ -21,7 +39,7 @@ SHORTENERS = {"bit.ly", "tinyurl.com", "t.co"}
 PAYMENT = re.compile(
     r"(?:^\s*|[.!?;:\n]\s*|\b(?:please|must|need to|required to)\s+)"
     r"(pay\s+(?:(?:the|an?|your)\s+)?"
-    r"(?:[€£$]\s*\d+(?:[.,]\d{1,2})?(?:\s+(?:[a-z-]+\s+){0,3}fee\b)?"
+    rf"(?:(?:{RUPEES}|[€£$]\s*\d+(?:[.,]\d{{1,2}})?)(?:\s+(?:[a-z-]+\s+){{0,3}}fee\b)?"
     r"|(?:[a-z-]+\s+){0,3}(?:fee|charge|deposit|invoice|balance)\b))"
     r"|(?<!\bno )\b((?:payment|fee|deposit)\s+is\s+(?:due|required))\b",
     re.IGNORECASE,
@@ -69,7 +87,7 @@ ACCOUNT_ACTION = re.compile(
 )
 REWARD_LURE = re.compile(
     r"\b(?:claim (?:(?:your|the|this) )?(?:cash )?(?:prize|winnings|grant|reward|(?:tax )?refund)"
-    r"|(?:you have|you've|you) won (?:a |the )?(?:prize|[€£$]\s*\d+(?:[.,]\d+)*))\b",
+    rf"|(?:you have|you've|you) won (?:a |the )?(?:prize|{RUPEES}|[€£$]\s*\d+(?:[.,]\d+)*))\b",
     re.IGNORECASE,
 )
 # Look for a risky instruction and a separate cue that explains why it is risky.
@@ -119,11 +137,11 @@ PAYMENT_ACTION = re.compile(
     DIRECT_REQUEST
     + r"(?:pay|send|wire|transfer|move|deposit|cover)\s+(?:(?:[\w'’-]+) ){0,5}?"
     r"(?:money|cash|coins?|funds|fees?|charges?|deposits?|invoices?|payments?|balances?|"
-    r"[€£$]\s*\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?(?![.,]\d)"
+    rf"(?:{RUPEES}|[€£$]\s*\d+(?:[.,]\d{{3}})*(?:[.,]\d{{1,2}})?(?![.,]\d))"
     rf"(?:\s+(?:(?:as|for|toward|to cover)\s+)?(?:(?:the|an?|your)\s+)?{ADVANCE_FEE.pattern})?)(?!\w)",
     re.IGNORECASE,
 )
-OFFER_AMOUNT = r"[€£$]\s*\d+(?:[.,]\d+)*(?!\w|[.,]\d)"
+OFFER_AMOUNT = rf"(?:{RUPEES}|[€£$]\s*\d+(?:[.,]\d+)*)(?!\w|[.,]\d)"
 OFFER_BENEFIT = (
     r"(?:(?:your|the|this|an?)\s+)?"
     rf"(?:(?:{OFFER_AMOUNT})\s+)?(?:(?:cash|lottery|raffle|approved)\s+)?"
@@ -205,16 +223,43 @@ Finding = tuple[Evidence, float, Tactic]
 split_url = getattr(urlsplit, "__wrapped__", urlsplit)
 
 
+# Ordinary alerts sometimes include a deadline or an instruction to secure the account.
+ALERT = re.compile(
+    r"\b(?:OTP|one[- ]time (?:code|password))\b[^.!?\n]{0,40}\b\d{4,8}\b"
+    r"|\b\d{4,8}\b[^.!?\n]{0,40}\b(?:OTP|one[- ]time (?:code|password))\b"
+    r"|\b(?:debited|credited|spent|withdrawn)\b[^.!?\n]{0,60}\b(?:a/c|acct|account|card|UPI|IMPS|NEFT)\b"
+    r"|\b(?:a/c|acct|account|card|UPI|IMPS|NEFT)\b[^.!?\n]{0,60}\b(?:debited|credited|spent|withdrawn)\b",
+    re.IGNORECASE,
+)
+ALERT_EXPIRY = re.compile(r"\b(?:valid|expires?)\s+(?:for|in|within)\s+\d+\s*(?:minutes?|mins?)\b", re.IGNORECASE)
+ALERT_SAFETY = re.compile(
+    r"\b(?:do not|don['’]t|never) share\b|\bif (?:this )?(?:was|is)?\s*not (?:you|authori[sz]ed|done by you)\b"
+    r"|\b(?:official (?:app|website)|number on your card)\b",
+    re.IGNORECASE,
+)
+ALERT_URGENCY = re.compile(
+    r"\b(?:(?:valid|expires?)\s+(?:for|in|within)\s+\d+\s*(?:minutes?|mins?)"
+    r"|(?:if [^.!?\n]{0,85}(?:not (?:you|done by you)|wasn['’]t you|did not|didn['’]t|unrecogni[sz]ed|unauthori[sz]ed))"
+    r"[^.!?\n]{0,85}(?:immediately|right now))\b",
+    re.IGNORECASE,
+)
+
+
 def text_findings(message: str, language: str = "en") -> list[Finding]:
-    findings = []
     text_parts = URL.split(message)
+    narrative = " ".join(text_parts)
+    findings = india_findings(message, text_parts, language, is_official_route)
+    routine_alert = bool(ALERT.search(narrative) and (ALERT_SAFETY.search(narrative) or ALERT_EXPIRY.search(narrative)))
     if advance_fee := offer_advance_fee(text_parts, language):
         findings.append(advance_fee)
-    route = SUPPLIED_ROUTE.search(message)
+    route = next((
+        match for match in SUPPLIED_ROUTE.finditer(message) if not is_official_route(match[0])
+    ), None)
     has_link = len(text_parts) > 1
     if route or has_link:
         action = route or next((match for text in text_parts if (match := ACCOUNT_ACTION.search(text))), None)
-        if action and any(ACCOUNT_LURE.search(text) for text in text_parts):
+        supplied_contact = route or (has_link and not all(is_official_route(url) for url in message_urls(message)))
+        if action and supplied_contact and any(ACCOUNT_LURE.search(text) for text in text_parts):
             why = translate(language, "The message points you to its own contact to resolve an unexpected account problem.")
             findings.append((
                 Evidence(check="account_lure", detail=why), STRONG_SIGNAL_WEIGHT,
@@ -228,7 +273,9 @@ def text_findings(message: str, language: str = "en") -> list[Finding]:
             ))
     for text in text_parts:
         payment_quote = None
-        if payment := PAYMENT.search(text):
+        payment = next((match for match in PAYMENT.finditer(text)
+                        if not PAY_AT_DELIVERY.match(text, match.end())), None)
+        if payment:
             payment_quote = payment[1] or payment[2]
         elif payment := LOCAL_PAYMENT.search(text):
             payment_quote = payment["request"]
@@ -239,7 +286,13 @@ def text_findings(message: str, language: str = "en") -> list[Finding]:
                 STRONG_SIGNAL_WEIGHT,
                 Tactic(name="payment_request", quote=payment_quote, why=why),
             ))
-        if urgency := URGENCY.search(text) or LOCAL_URGENCY.search(text):
+        urgency = next((
+            match for match in URGENCY.finditer(text)
+            if not (routine_alert and any(
+                safe.start() <= match.start() < safe.end() for safe in ALERT_URGENCY.finditer(text)
+            ))
+        ), None) or LOCAL_URGENCY.search(text)
+        if urgency:
             why = translate(language, "This wording pressures you to act quickly.")
             findings.append((
                 Evidence(check="urgency", detail=why),
@@ -332,11 +385,62 @@ def message_urls(message: str) -> Iterator[str]:
 
 
 def with_url_scheme(url: str) -> str:
-    return f"https://{url}" if url.lower().startswith("www.") else url
+    return url if url.lower().startswith(("http://", "https://")) else f"https://{url}"
 
 
 def matches_domain(host: str, domain: str) -> bool:
     return host == domain or host.endswith(f".{domain}")
+
+
+def is_official_india_host(host: str) -> bool:
+    if matches_domain(host, "amazonaws.com") or matches_domain(host, "amzn.to"):
+        return False  # These hosts can route to content chosen by other people.
+    return host.endswith((".gov.in", ".bank.in")) or any(
+        matches_domain(host, domain) for domains in INDIA_BRANDS.values() for domain in domains
+    )
+
+
+def is_official_route(text: str) -> bool:
+    urls = list(message_urls(text))
+    if not urls:
+        return False
+    for url in urls:
+        try:
+            parsed = split_url(with_url_scheme(url))
+            host = (parsed.hostname or "").rstrip(".")
+        except ValueError:
+            return False
+        if not is_official_india_host(host) or parsed.netloc.lower().rstrip(".") != host:
+            return False
+    return True
+
+
+CARD_BLOCK_NOTICE = re.compile(
+    r"(?P<bank>SBI|HDFC|ICICI)(?: Bank)?:\s*Your (?:credit |debit )?card "
+    r"(?:was|has been) (?:blocked|locked) (?:after|because) you reported it (?:lost|stolen)"
+    r"(?:\.\s*For help, visit (?P<link>\S+))?\.?",
+    re.IGNORECASE,
+)
+
+
+def routine_india_bank_notice(message: str) -> bool:
+    if routine_otp_or_transaction_notice(message):
+        return True
+    notice = CARD_BLOCK_NOTICE.fullmatch(message.strip())
+    if not notice:
+        return False
+    if not notice["link"]:
+        return True
+    if not is_official_route(notice["link"]):
+        return False
+    address = next(message_urls(notice["link"]))
+    if address != notice["link"].rstrip("."):
+        return False
+    parsed = split_url(with_url_scheme(address))
+    host = (parsed.hostname or "").rstrip(".")
+    return not (parsed.query or parsed.fragment) and any(
+        matches_domain(host, domain) for domain in INDIA_BRANDS[notice["bank"].upper()]
+    )
 
 
 def official_address_reference(message: str, start: int, end: int) -> bool:
@@ -358,8 +462,10 @@ def official_address_reference(message: str, start: int, end: int) -> bool:
             (link.start(), link.start() + len(raw)), (host_start, host_start + len(host)),
         }:
             return False
-        return host.endswith(".go.tz") or any(
-            matches_domain(host, domain) for domains in BRAND_DOMAINS.values() for domain in domains
+        return is_official_india_host(host) or host.endswith(".go.tz") or any(
+            matches_domain(host, domain)
+            for brand, domains in BRAND_DOMAINS.items() if brand not in INDIA_BRANDS
+            for domain in domains
         )
     return False
 
@@ -377,12 +483,23 @@ def url_findings(message: str, language: str = "en") -> list[Finding]:
             None,
         )
         original_host = parsed.netloc.rsplit("@", 1)[-1].split(":", 1)[0].rstrip(".")
-        if lookalike is not None:
-            official = LOOKALIKES[lookalike]
+        official = LOOKALIKES.get(lookalike or "")
+        if not official and not is_official_india_host(host):
+            official = next((domain for alias, domain in INDIA_LOOKALIKES.items()
+                             if re.search(rf"(?:^|[.-]){alias}(?:[.-]|$)", host)), None)
+        if official:
             findings.append((
                 Evidence(check="lookalike_domain", detail=translate(language, "{host} resembles {official}.", host=original_host, official=official)),
                 0.80,
                 Tactic(name="lookalike_link", quote=original_host, why=translate(language, "This address resembles {official}.", official=official)),
+            ))
+        suffix = DECEPTIVE_INDIA_SUFFIX.search(host) if not host.endswith((".gov.in", ".bank.in")) else None
+        if suffix:
+            namespace = suffix[0].lstrip(".")
+            why = translate(language, "This address uses the {brand} name outside its official domains.", brand=namespace)
+            findings.append((
+                Evidence(check="brand_impersonation", detail=why), STRONG_SIGNAL_WEIGHT,
+                Tactic(name="impersonation", quote=original_host, why=why),
             ))
         if host in SHORTENERS:
             findings.append((
@@ -391,8 +508,18 @@ def url_findings(message: str, language: str = "en") -> list[Finding]:
                 Tactic(name="obscured_link", quote=original_host, why=translate(language, "This short link hides where it goes.")),
             ))
         for brand, official_domains in BRAND_DOMAINS.items():
-            names = BANK_HOST_NAMES if brand == "Bank of Tanzania" else (brand.lower(),)
-            if any(name in host for name in names) and not any(
+            names = BANK_HOST_NAMES if brand == "Bank of Tanzania" else INDIA_BRAND_NAMES.get(brand, (brand.lower(),))
+            if brand in INDIA_BRANDS:
+                # Match brand tokens and common concatenated lures, keeping short names like
+                # SBI out of unrelated hostnames. Include a brand hidden in URL user info.
+                address = parsed.netloc.lower().split(":", 1)[0] if parsed.username else host
+                brand_present = any(re.search(
+                    rf"(?:^|[.-]){name}(?:[.-]|$|(?:bank|kyc|support|verify|pay|login|reward|track|delivery))",
+                    address,
+                ) or (address != host and re.search(rf"(?:^|[.-]){name}(?:[.-]|$)", host)) for name in names)
+            else:
+                brand_present = any(name in host for name in names)
+            if brand_present and not suffix and not any(
                 matches_domain(host, domain) for domain in official_domains
             ):
                 why = translate(language, "This address uses the {brand} name outside its official domains.", brand=brand)
@@ -417,6 +544,11 @@ def phone_finding(message: str, sender: str | None, language: str = "en") -> tup
         return Evidence(
             check="phone_pattern",
             detail=translate(language, "A +1 900 number can charge extra for calls."),
+        ), 0.20
+    if PHONE_ROUTE.search(URL.sub(" ", message)):
+        return Evidence(
+            check="phone_pattern",
+            detail=translate(language, "This message asks you to contact a +91 mobile number."),
         ), 0.20
     return None
 

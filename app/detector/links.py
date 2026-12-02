@@ -13,7 +13,12 @@ import tldextract
 
 from app.detector.contract import Evidence
 from app.detector.language import translate
-from app.detector.rules import SHORTENERS, message_urls, with_url_scheme
+from app.detector.rules import (
+    SHORTENERS,
+    is_official_india_host,
+    message_urls,
+    with_url_scheme,
+)
 
 logger = logging.getLogger(__name__)
 TIMEOUT = 5
@@ -247,7 +252,7 @@ class LinkInspector:
                     Evidence(check="domain_age", detail=translate(
                         language, template, domain=display_domains[domain], age=count,
                     )),
-                    0.45 if age < 30 else 0.0,
+                    0.45 if age < 30 and not is_official_india_host(domain) else 0.0,
                 ))
         if flagged is not None:
             hosts = {url: httpx.URL(url).raw_host.decode("ascii") for url in urls}

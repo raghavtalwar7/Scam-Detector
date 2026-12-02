@@ -24,9 +24,9 @@ const rulesOnlyReasons = {
   invalid_response: "The AI check returned an unusable result.",
 };
 const examples = {
-  parcel: "PostNL: We couldn’t deliver your parcel. Pay the fee within 24 hours at https://postnl-redelivery.example/pay",
-  family: "Hi Mum, this is my new number. Please pay the £480 repair bill immediately. I’ll send you my new account details.",
-  safe: "Dinner is at six as usual. See you there!",
+  parcel: "India Post: We couldn’t deliver your parcel. Pay ₹49 within 24 hours at https://indiapost-redelivery.example/pay",
+  upi: "PhonePe cashback: ₹2,500 paane ke liye collect request approve karo. UPI PIN daalo.",
+  safe: "SBI: A/c XX4821 debited by ₹350.00 via UPI. If this wasn’t you, contact SBI through its official app.",
 };
 
 const byId = (id) => document.getElementById(id);
@@ -360,19 +360,21 @@ function showReport(report) {
   byId("report-heading").textContent = report.title;
   byId("report-places").textContent = report.places;
   byId("copy-report").textContent = resultText("Copy report");
-  for (const { label, url } of report.links) {
+  for (const { label, url, instruction } of report.links) {
     const item = document.createElement("li");
     const link = document.createElement("a");
     link.href = url;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
     link.textContent = label;
-    item.append(link);
+    item.append(instruction + " ", link, ".");
     byId("report-links").append(item);
   }
-  const item = document.createElement("li");
-  item.textContent = report.bank;
-  byId("report-links").append(item);
+  for (const step of [report.bank, report.upi]) {
+    const item = document.createElement("li");
+    item.textContent = step;
+    byId("report-links").append(item);
+  }
 }
 
 byId("copy-report").addEventListener("click", async () => {

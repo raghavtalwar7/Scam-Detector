@@ -2,27 +2,30 @@
 
 [Open the live app](https://second-look-1lk5.onrender.com) · [Open the Telegram bot](https://t.me/Secondlook_scamcheck_bot)
 
-![Second Look checks a parcel scam example, highlights warning signs, shows what to do, and opens the screenshot tab.](docs/media/demo.gif)
+![Second Look checks a fake India Post message and shows how to report scams in India.](docs/media/demo.gif)
 
-Second Look checks messages for signs of a scam, explains what it found, and suggests what to do next.
+Second Look checks messages for signs of a scam, explains what it found, and suggests what to do next. For example, try an India Post message demanding ₹49 for redelivery or a PhonePe message asking you to approve a UPI collect request to get cashback.
 
-[Watch the two-minute demo (MP4)](docs/media/second-look-demo.mp4?raw=true) for the web check, recovery advice, and Telegram guardian setup.
+[Watch the two-minute demo (MP4)](docs/media/second-look-demo.mp4?raw=true) for the India Post web example, reporting help, and Telegram guardian setup.
 
 ## Results
 
-In the latest published hybrid evaluation (460 messages), Second Look warned about 244 of 250 scams (97.6%) and marked 170 as "likely scam" (68.0%). It gave 3 "likely scam" false alarms among 210 legitimate messages. Another 25 legitimate messages received a "suspicious" warning.
+The current rules-only evaluation covers 566 messages. The India sample contains 64 scam messages and 32 legitimate messages written for testing.
 
-| Warning counted as positive | Precision | Recall |
+The table counts both “likely a scam” and “suspicious” as warnings.
+
+| Evaluation | Scam messages warned about | Legitimate messages warned about |
 | --- | ---: | ---: |
-| Likely a scam | 98.27% | 68.00% |
-| Likely a scam or suspicious | 89.71% | 97.60% |
+| Rules · public datasets | 20 / 150 | 0 / 150 |
+| Rules · original synthetic set | 12 / 106 | 1 / 64 |
+| Rules · synthetic India | 58 / 64 | 0 / 32 |
+| Hybrid · synthetic India | 64 / 64 | 0 / 32 |
 
-- **Public datasets (300 messages).** Warned about 145 of 150 scams (96.7%) and gave no "likely scam" false alarms among 150 legitimate messages.
-- **Synthetic test messages (160 messages).** Warned about 99 of 100 scams (99.0%) and gave 3 "likely scam" false alarms among 60 legitimate examples.
+The rules marked 47 of the 64 synthetic India scams as “likely a scam”. [Full rules report](eval/reports/rules.md)
 
-These figures describe the evaluation set. [Full hybrid evaluation report](eval/reports/latest.md)
+The hybrid detector marked 55 of the 64 synthetic India scams as “likely a scam”. Groq’s free tier returned assessments for 95 of the 96 fixtures. One fixture used local rules after a provider error. [India hybrid report](eval/reports/india-hybrid.md)
 
-The current rules-only evaluation covers 470 messages. Strict precision and recall were 100.00% and 2.34%. Counting suspicious warnings as well, precision was 96.88% and recall was 12.11%. At that broader cutoff, precision and recall were 100.00% and 12.67% on the 300 public messages and 92.31% and 11.32% on the 170 synthetic messages. [Rules-only results by source](docs/stages/09-effort-experiment.md#evaluation-results)
+The earlier hybrid evaluation covered 460 messages from the public datasets and the original synthetic set. Counting suspicious and likely-scam warnings, it caught 145 of 150 public scams and 99 of 100 original synthetic scams. [Earlier hybrid report](eval/reports/latest.md)
 
 ## Run locally
 
@@ -39,7 +42,7 @@ Run the evaluation without an API key using local rules. Configure a provider an
 
 ```sh
 python eval/run_eval.py --mode rules --out /tmp/second-look-rules.md
-python eval/run_eval.py --mode hybrid --out /tmp/second-look-hybrid.md
+python eval/run_eval.py --mode hybrid --source synthetic-india --out eval/reports/india-hybrid.md
 ```
 
 [Regenerate the README demo](docs/demo-recording.md).
@@ -59,9 +62,13 @@ flowchart LR
 
 ## Reply languages
 
-Web results and Telegram scam-check replies support English, Spanish, French, German, Portuguese, Hindi, and Dutch. For a different reply language, put a request such as “Please reply in French:” before the message or on its own line. The web tab or Telegram chat uses the previous reply language when the latest message is unclear, and starts in English when there is no previous reply. For Dutch, type “Antwoord in het Nederlands:” or use the web API’s `reply_language` code `nl`.
+Web results and Telegram scam-check replies support English, Spanish, French, German, Portuguese, Hindi, and Dutch. For a different reply language, put a request such as “Please reply in French:” before the message or on its own line. The web tab or Telegram chat uses the previous reply language when the latest message is unclear, and starts in English when there is no previous reply. The detector also recognises common Hinglish scam phrases. Clear Hinglish cues select a Hindi reply unless you request another language.
 
-Likely scams and suspicious results include a short copyable report and Dutch reporting options. [Fraudehelpdesk](https://www.fraudehelpdesk.nl/fraude-melden/) · [Dutch police forms](https://www.politie.nl/aangifte-of-melding-doen/overzicht.html) · [How to call your bank safely](https://www.veiligbankieren.nl/actueel/spoofing-oplichter-belt-of-stuurt-sms-vanaf-vals-telefoonnummer/)
+Likely scams and suspicious results include a copyable report and steps for India.
+
+- If you lost money or shared card, UPI or bank details, call **1930** immediately or report online. [National Cybercrime Reporting Portal](https://www.cybercrime.gov.in/)
+- Report suspicious calls, texts or WhatsApp messages through **Chakshu** within 30 days. [Sanchar Saathi](https://sancharsaathi.gov.in/)
+- Call your bank using the number on your card or in its official app. Report UPI fraud in your UPI app. [NPCI UPI help](https://www.npci.org.in/what-we-do/upi/faqs)
 
 ### Privacy and feedback
 
