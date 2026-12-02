@@ -10,6 +10,17 @@ Second Look checks messages for signs of a scam, explains what it found, and sug
 
 ## Results
 
+The hybrid evaluation covers **460 labelled messages** from public datasets (300) and generated examples (160). The detector used rules and an LLM on 459 messages. One legitimate synthetic message used local rules and received no warning. [Full hybrid report](eval/reports/latest.md)
+
+| Hybrid evaluation group | Likely-scam precision | Likely-scam recall | Warning precision | Warning recall |
+| --- | ---: | ---: | ---: | ---: |
+| Public datasets (300) | 100.00% | 64.00% | 97.97% | 96.67% |
+| Synthetic examples with LLM assessment (159) | 96.10% | 74.00% | 79.84% | 99.00% |
+
+Warnings include both “suspicious” and “likely a scam”. Synthetic results describe performance on generated examples.
+
+### Separate rules-only and India evaluations
+
 The current rules-only evaluation covers 621 messages. The India sample contains 104 scam messages and 47 legitimate messages written for testing.
 
 The table counts both “likely a scam” and “suspicious” as warnings.
@@ -24,8 +35,6 @@ The table counts both “likely a scam” and “suspicious” as warnings.
 The rules marked 66 of the 104 synthetic India scams as “likely a scam”. They warned on 24 of the 40 new scam examples. The 16 new misses were regional-language messages with no link. [Full rules report](eval/reports/rules.md)
 
 On the original 96 India fixtures, the hybrid detector marked 55 of 64 scams as “likely a scam”. Groq’s free tier returned assessments for 95 fixtures. One fixture used local rules after a provider error. [Earlier India hybrid report](eval/reports/india-hybrid.md)
-
-The earlier hybrid evaluation covered 460 messages from the public datasets and the original synthetic set. Counting suspicious and likely-scam warnings, it caught 145 of 150 public scams and 99 of 100 original synthetic scams. [Earlier hybrid report](eval/reports/latest.md)
 
 ## Run locally
 
