@@ -36,6 +36,8 @@ def india_client(monkeypatch):
     ("task_scam", "likely_scam", "Part-time task se ₹1500 roz kamai. Registration fee pay karo.", "fee pay karo"),
     ("investment_tip", "likely_scam", "Share market profit pakka. WhatsApp pe join karo.", "WhatsApp pe join karo"),
     ("secret_handoff", "suspicious", "ICICI: To finish activating your account, tell us your OTP.", "tell us your OTP"),
+    ("secret_handoff", "suspicious", "Share your OTP through the official Axis app.", "Share your OTP"),
+    ("secret_handoff", "suspicious", "Enter your OTP in the official Google Pay app. Then tell us your OTP.", "tell us your OTP"),
 ])
 def test_india_rules_find_scam_tactics(india_client, check, verdict, message, quote):
     result = india_client.post("/check", json={"message": message}).json()
@@ -55,6 +57,12 @@ def test_india_rules_find_scam_tactics(india_client, check, verdict, message, qu
     "SBI: Your OTP is 458952. Never, under any circumstances, share your OTP.",
     "OTP 047162 authorises your SBI purchase. OTP kisi ko mat batao.",
     "PhonePe: Enter your UPI PIN in the official app to complete your payment.",
+    "Enter your OTP in the official Axis app.",
+    "Enter your OTP only in the official Axis Bank app.",
+    "Type your OTP in the official Kotak app.",
+    "Submit your OTP through the official PNB app.",
+    "Enter your UPI PIN in the official Google Pay app.",
+    "Enter your UPI PIN in the official GPay app.",
     "HDFC: Use the official app or your branch to update your KYC.",
     "SBI: Your KYC expired. Visit sbi.bank.in to renew it.",
     "ICICI: Your card was blocked after you reported it lost. Visit www.icici.bank.in for help.",

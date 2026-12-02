@@ -61,6 +61,7 @@ INDIA_LOOKALIKES = {
     "b1uedart": "bluedart.com",
 }
 INDIA_BANK_NAMES = r"SBI|HDFC|ICICI|Axis|Kotak|PNB"
+PAYMENT_APP_NAMES = r"Paytm|PhonePe|Google Pay|GPay"
 INDIA_MOBILE = r"\+91[ -]?[6-9][0-9]{4}[ -]?[0-9]{5}"
 RUPEES = r"(?:₹\s*|(?:INR|Rs\.?)\s*)(?:\d{1,2}(?:,\d{2})+,\d{3}|\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?(?!\d|[.,]\d)"
 INDIA_PHONE = re.compile(rf"(?<![\w+]){INDIA_MOBILE}(?!\w|[ -]\d)")
@@ -201,10 +202,14 @@ PATTERNS = (
             "reward", "The investment offer promises a sure profit to get you to act."),
 )
 SECRET = re.compile(PIN_ACTION, re.IGNORECASE)
-BANK_CONTEXT = re.compile(rf"{KYC}|\b(?:UPI|bank|{INDIA_BANK_NAMES}|Paytm|PhonePe|Google Pay|GPay)\b|बैंक", re.IGNORECASE)
+BANK_CONTEXT = re.compile(rf"{KYC}|\b(?:UPI|bank|{INDIA_BANK_NAMES}|{PAYMENT_APP_NAMES})\b|बैंक", re.IGNORECASE)
 OWN_APP = re.compile(
     r"^(?:\s+(?:only\s+)?(?:in|on|through)\s+(?:(?:your|the|our)\s+)?(?:official\s+)?"
-    r"(?:(?:SBI|HDFC|ICICI|Paytm|PhonePe|bank|UPI)\s+)?app)\b",
+    rf"(?:(?:(?:{INDIA_BANK_NAMES})(?: Bank)?|{PAYMENT_APP_NAMES}|bank|UPI)\s+)?app)\b",
+    re.IGNORECASE,
+)
+DIRECT_SHARING = re.compile(
+    r"\b(?:share|send|tell|read out|reply with|forward|bhej(?:o|iye)|bata(?:o|iye))\b|बताएं|बताएँ|भेजें",
     re.IGNORECASE,
 )
 PAY_AT_DELIVERY = re.compile(
@@ -321,7 +326,7 @@ def india_findings(
         matched.add(rule.check)
     secret = next((
         match for text in text_parts for match in positive_matches(SECRET, text)
-        if not OWN_APP.match(text[match.end():])
+        if DIRECT_SHARING.search(match[0]) or not OWN_APP.match(text[match.end():])
     ), None)
     if secret and BANK_CONTEXT.search(narrative):
         why = translate(language, "The sender asks for private details that can give them access to money or an account.")
