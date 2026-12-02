@@ -78,6 +78,11 @@ def test_normal_india_alerts_and_safety_reminders_are_clear(india_client, messag
     "https://paytm.bank.in/", "https://paytm.com/", "https://www.phonepe.com/",
     "https://amazon.in/", "https://amazon.co.uk/", "https://indiapost.gov.in/",
     "https://www.cybercrime.gov.in/", "sancharsaathi.gov.in", "https://www.axisbank.bank.in/",
+    "https://axis.bank.in/", "https://digital.axisbankmail.bank.in/", "https://kotak.bank.in/",
+    "pnbindia.in", "https://ibanking.pnb.bank.in/", "https://pay.google.com/intl/en_in/about/",
+    "https://gpay.app.goo.gl/example", "https://support.google.com/pay/india/",
+    "flipkart.com", "https://www.jio.com/", "https://www.airtel.in/", "dtdc.com", "delhivery.com",
+    "https://www.bluedart.com/", "https://www.postnl.nl/",
 ])
 def test_official_domains_do_not_count_as_impersonation(india_client, domain):
     message = f"For more information visit {domain}."
@@ -97,6 +102,17 @@ def test_official_domains_do_not_count_as_impersonation(india_client, domain):
     ("https://amaz0n-delivery.example/", "lookalike_domain"),
     ("https://indiapost.gov.in.delivery-portal.example/", "brand_impersonation"),
     ("https://sancharsaathi.gov.in.fake.example/", "brand_impersonation"),
+    ("https://axisbank-verify.example/", "brand_impersonation"),
+    ("https://k0tak.example/", "lookalike_domain"),
+    ("https://pnblndia.example/", "lookalike_domain"),
+    ("https://google-pay-refund.example/", "brand_impersonation"),
+    ("https://flipkart-delivery.example/", "brand_impersonation"),
+    ("https://ji0-verify.example/", "lookalike_domain"),
+    ("https://airtel-kyc.example/", "brand_impersonation"),
+    ("https://dtdc-track.example/", "brand_impersonation"),
+    ("https://delhivery-track.example/", "brand_impersonation"),
+    ("https://blue-dart-track.example/", "brand_impersonation"),
+    ("https://postnl-track.example/", "brand_impersonation"),
 ])
 def test_brand_lookalikes_and_misleading_hosts_are_flagged(india_client, url, check):
     result = india_client.post("/check", json={"message": f"View your details at {url}"}).json()
@@ -123,9 +139,9 @@ def test_india_reference_cannot_hide_a_request_for_an_otp(india_client):
     assert any(tactic["quote"] == "Send us your OTP" for tactic in result["tactics"])
 
 
-def test_hinglish_reply_defaults_to_hindi_but_respects_an_explicit_language(india_client):
+def test_hinglish_reply_keeps_latin_script_and_respects_an_explicit_language(india_client):
     message = "Bijli band ho jayegi. +91 90000 00002 par call karo."
-    for override, language in [(None, "hi"), ("fr", "fr")]:
+    for override, language in [(None, "hinglish"), ("fr", "fr"), ("hi", "hi")]:
         result = india_client.post("/check", json={"message": message, "reply_language": override}).json()
         assert result["language"] == language
         assert result["tactics"][0]["quote"] == "+91 90000 00002 par call karo"
@@ -142,6 +158,10 @@ def test_links_cannot_join_separate_words_into_an_otp_request(india_client):
 @pytest.mark.parametrize(("message", "quote"), [
     ("ICICI: Your card was blocked after you reported it lost. For help, visit icici.bank.in.",
      "Your card was blocked"),
+    ("Kotak: Your card was locked after you reported it stolen. For help, visit kotak.bank.in.",
+     "Your card was locked"),
+    ("Axis Bank: A/c XX5814 debited by ₹980 via UPI. No action needed.", "debited by ₹980"),
+    ("PNB: 725418 is your OTP for login. Never share your OTP.", "Never share your OTP"),
     ("ICICI Bank: Your OTP for mobile sign-in is 644529. Expires within 5 minutes.",
      "Expires within 5 minutes"),
     (

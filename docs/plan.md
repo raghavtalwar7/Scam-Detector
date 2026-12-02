@@ -12,7 +12,7 @@
 - **Family guardian:** a parent forwards messages to a Telegram bot; the bot answers in simple words in their language, and pings the linked guardian on high-risk messages.
 - **Aftermath help:** "I already clicked or paid" gives a short, ordered checklist for that scam type.
 
-**Users:** non-technical people and their adult children who worry about them.
+**Users:** non-technical people in India and their adult children who worry about them. Focus on UPI, KYC, courier, job, and digital arrest scams and point people who lost money to India’s 1930 helpline and cybercrime.gov.in.
 
 **MVP features:**
 
@@ -115,7 +115,7 @@ The MVP, bot, guardian alert, deploy and eval were done in the first two days. P
 | 2 | Screenshot input: upload or forward an image, text extracted with Gemini vision | Build | CLI | Medium |
 | 2 | Link inspector: expand short links, show real destination, domain age via RDAP, Safe Browsing result | Build | Cloud | Medium |
 | 2 | Review, deploy notes and README polish | Review, Deploy | Cloud | Low |
-| 3 | Reply in the user's language (Dutch, Hindi, others) | Build | Cloud | Medium |
+| 3 | Reply in the user's language, including Hindi, Hinglish, Tamil, Telugu, Bengali, Marathi, Gujarati, Kannada, Malayalam and Punjabi | Build | Cloud | Medium |
 | 3 | Report helper: ready-to-send report text for the bank, police or fraud helpdesk | Build | Cloud | Low |
 | 3 | Opt-in "Was this right?" feedback that adds hard cases to the eval set | Build, Test | Cloud | Medium |
 | 3 | Codex in GitHub Actions: weekly triage of eval regressions that opens a fix PR | Automate | Cloud | High |

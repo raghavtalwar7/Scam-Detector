@@ -1,6 +1,6 @@
 # Second Look evaluation data
 
-`data/eval.csv` contains 566 UTF-8 message fixtures. The header is `text,label,type,source`. `label` is `scam` or `legitimate`. `type` describes the scenario for either label. `advance-fee` covers prize, inheritance, and loan offers. `family` includes hi-mum and hi-dad impersonation, `investment` covers non-crypto investment offers, `otp` covers one-time codes, and `unknown` covers public messages outside these categories. `source` is `public:<dataset>`, `synthetic`, `synthetic-india` or `user-feedback`.
+`data/eval.csv` contains 621 UTF-8 message fixtures. The header is `text,label,type,source`. `label` is `scam` or `legitimate`. `type` describes the scenario for either label. `advance-fee` covers prize, inheritance, and loan offers. `family` includes hi-mum and hi-dad impersonation, `investment` covers non-crypto investment offers, `otp` covers one-time codes, and `unknown` covers public messages outside these categories. `source` is `public:<dataset>`, `synthetic`, `synthetic-india` or `user-feedback`.
 
 ## Sources and licences
 
@@ -13,7 +13,7 @@ All public excerpts are adapted from releases that publish under [Creative Commo
 | `public:zenodo-nazario` | Arifa Islam Champa's *Phishing Email Curated Datasets*, Zenodo record `8339691`, 13 September 2023. `Nazario.csv`. The release cites Champa, Md Fazle Rabbi, and Minhaz F. Zibran (2024). [Zenodo release](https://zenodo.org/records/8339691) · [Curation paper](https://doi.org/10.1109/ICMI60790.2024.10585821) | `1` → `scam`. Selected for visible phishing cues, such as credential or payment requests and account verification lures. |
 | `public:zenodo-enron` | The same Zenodo release, `Enron.csv`. [Zenodo release](https://zenodo.org/records/8339691) | `0` → `legitimate`. Selected ordinary workplace mail, including messages about deadlines, account access, and links. |
 | `synthetic` | Original fixtures written for this evaluation. They use patterns from public consumer advisories. No third-party dataset licence applies. [Research notes and advisories](../docs/stages/01-understand.md) | Labels follow the written scenario. Fictional but genuine-in-context bank, delivery, OTP, and advance-fee scenarios test false positives. |
-| `synthetic-india` | Original English, Hindi, and Hinglish fixtures based on Indian scam patterns. [NPCI fraud awareness](https://www.npci.org.in/fraud-awareness) · [DoT Chakshu announcement](https://sancharsaathi.gov.in/SancharSaathiDocuments/ImportantDocuments/DoT%20Press%20Release-%20Hon%27ble%20Union%20Minister%20of%20Communications%20Shri%20Ashwini%20Vaishnaw%20launches%20Digital%20Intelligence%20Platform%20%26%20Chakshu%20Module%20on%20Sanchar%20Saathi%20-%2004.03.2024.pdf#page=3) · [MHA digital arrest advisory](https://www.pib.gov.in/PressReleaseIframePage.aspx?PRID=2020570) | Written scenario labels. Bank, UPI, OTP, and delivery examples check false alarms. |
+| `synthetic-india` | Original fixtures in English, Hindi, Hinglish, Tamil, Telugu, Bengali, Marathi, Gujarati, Kannada, Malayalam and Punjabi based on Indian scam patterns. [NPCI fraud awareness](https://www.npci.org.in/fraud-awareness) · [DoT Chakshu announcement](https://sancharsaathi.gov.in/SancharSaathiDocuments/ImportantDocuments/DoT%20Press%20Release-%20Hon%27ble%20Union%20Minister%20of%20Communications%20Shri%20Ashwini%20Vaishnaw%20launches%20Digital%20Intelligence%20Platform%20%26%20Chakshu%20Module%20on%20Sanchar%20Saathi%20-%2004.03.2024.pdf#page=3) · [MHA digital arrest advisory](https://www.pib.gov.in/PressReleaseIframePage.aspx?PRID=2020570) | Written scenario labels. Bank, UPI, OTP, and delivery examples check false alarms. |
 
 ## Counts by source, label, and type
 
@@ -26,9 +26,9 @@ All public excerpts are adapted from releases that publish under [Creative Commo
 | `public:zenodo-enron` | legitimate | unknown 75 | 75 |
 | `synthetic` | scam | advance-fee 6, bank 17, crypto 16, family 17, investment 16, job 17, parcel 17 | 106 |
 | `synthetic` | legitimate | advance-fee 4, bank 20, OTP 20, parcel 20 | 64 |
-| `synthetic-india` | scam | bank 10, digital-arrest 10, electricity 8, investment 10, job 10, parcel 8, UPI 8 | 64 |
-| `synthetic-india` | legitimate | bank and payment alerts 13, electricity 1, OTP 10, parcel 8 | 32 |
-| **Total** | **320 scam, 246 legitimate** | **300 public (150 SMS, 150 email), 170 synthetic, 96 synthetic India** | **566** |
+| `synthetic-india` | scam | bank 20, digital-arrest 15, electricity 11, investment 13, job 15, parcel 17, UPI 13 | 104 |
+| `synthetic-india` | legitimate | bank and payment alerts 21, electricity 1, OTP 11, parcel 14 | 47 |
+| **Total** | **360 scam, 261 legitimate** | **300 public (150 SMS, 150 email), 170 synthetic, 151 synthetic India** | **621** |
 
 ## Selection and limitations
 

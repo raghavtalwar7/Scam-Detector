@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 from urllib.parse import urlsplit
 
 import httpx
@@ -44,8 +44,12 @@ def test_live_routes(client_and_provider):
     assert 'id="screenshot" type="file"' in page.text
     assert 'role="tablist"' in page.text
     assert 'id="score-meter" role="meter"' in page.text
-    assert "Tested on 566 messages" in page.text
-    assert "300 public · 266 synthetic" in page.text
+    assert "Tested on 621 messages" in page.text
+    assert "300 public · 321 synthetic" in page.text
+    assert "UPI, KYC, courier, job, and “digital arrest” scams." in page.text
+    assert 'href="tel:1930"' in page.text
+    assert 'href="https://cybercrime.gov.in/"' in page.text
+    assert "Reply language is detected from your message." in page.text
     assert "Google Gemini, Groq, or both may receive the screenshot or message text." in page.text
     assert client.get("/static/style.css").status_code == 200
     script = client.get("/static/check.js")
@@ -79,7 +83,7 @@ def test_family_scam_grounds_highlights_and_caches_assessment(client_and_provide
     assert [item["quote"] for item in data["tactics"]] == ["new number!", payment["quote"]]
     assert "saved number" in data["aftermath"][0]
     assert client.post("/check", json={"message": message}).json() == data
-    provider.assert_awaited_once_with(message)
+    provider.assert_awaited_once_with(message, "en")
 
 
 @pytest.mark.parametrize(("scam_type", "scenario", "first_step"), [
@@ -500,7 +504,7 @@ def test_sender_evidence_is_local_and_does_not_supply_quotes(client_and_provider
     assert result["evidence"] == [
         {"check": "sender_pattern", "detail": "The sender name resembles PayPal."},
     ]
-    provider.assert_awaited_once_with(message)
+    provider.assert_awaited_once_with(message, "en")
 
 
 @pytest.mark.parametrize("payload", [
@@ -584,7 +588,7 @@ def test_spanish_result_localizes_model_and_rule_evidence(client_and_provider):
     assert result["evidence"][0]["detail"] == "PayPa1.com se parece a paypal.com."
     assert result["next_steps"][0].startswith("No te apresures")
     assert result["aftermath"][0].startswith("Si compartiste datos bancarios")
-    provider.assert_awaited_once_with(message)
+    provider.assert_awaited_once_with(message, "es")
 
 
 def test_reply_language_override_leaves_risk_and_quotes_intact(client_and_provider):
@@ -602,7 +606,7 @@ def test_reply_language_override_leaves_risk_and_quotes_intact(client_and_provid
         assert (result["score"], result["verdict"]) == (english["score"], english["verdict"])
         assert [item["quote"] for item in result["tactics"]] == [item["quote"] for item in english["tactics"]]
         assert result["next_steps"] != english["next_steps"]
-    provider.assert_awaited_once_with(message)
+    assert provider.await_args_list == [call(message, code) for code in ("en", "fr", "de")]
 
 
 def test_mixed_language_uses_request_and_unclear_input_uses_conversation(client_and_provider):

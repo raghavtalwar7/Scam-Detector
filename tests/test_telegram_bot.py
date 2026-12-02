@@ -71,7 +71,7 @@ def test_forwarded_and_pasted_text_share_web_detector(telegram, monkeypatch, cap
     web_result = client.post("/check", json={"message": message, "sender": sender}).json()
     reply = deliver(client, text=message, forward_origin=origin, **{"from": {"first_name": "Person forwarding"}})
 
-    provider.assert_awaited_once_with(message)
+    provider.assert_awaited_once_with(message, "en")
     payload = detector.await_args.args[0]
     assert (payload.message, payload.sender) == (message, sender)
     assert web_result["verdict"] == "likely_scam"
@@ -354,7 +354,7 @@ def test_forwarded_photo_is_downloaded_and_checked(telegram, monkeypatch, as_doc
     assert json.loads(fetch.call_args_list[0].args[0].data) == {"file_id": "full"}
     assert fetch.call_args_list[1].args[0] == "https://api.telegram.org/file/bottest-bot-token/photos/file_1.jpg"
     transcribe.assert_awaited_once()
-    provider.assert_awaited_once_with(message)
+    provider.assert_awaited_once_with(message, "en")
 
 
 @pytest.mark.parametrize("size_known", [False, True])
@@ -479,7 +479,7 @@ def test_tip_buttons_edit_the_same_message_with_web_guidance(telegram):
     closed = press_button(client, aftermath, "Close tips")
     assert closed["text"] == summary
     assert len(closed["entities"]) == 2
-    provider.assert_awaited_once_with(message)
+    provider.assert_awaited_once_with(message, "en")
 
 
 @pytest.mark.parametrize(("label", "vote"), [("👍 Right", "right"), ("👎 Wrong", "wrong")])
@@ -545,18 +545,18 @@ def test_telegram_group_has_no_offer_and_dutch_report_is_localized(telegram):
     ]
 
 
-def test_hinglish_telegram_report_includes_india_steps_in_hindi(telegram, monkeypatch):
+def test_hinglish_telegram_report_includes_india_steps_in_latin_script(telegram, monkeypatch):
     client, _ = telegram
     monkeypatch.setattr(client.app.state, "assessor", Assessor(None))
     initial = deliver_reply(
         client, text="PhonePe cashback paane ke liye collect request approve karo. UPI PIN daalo.",
     )
     reply = initial["text"]
-    assert "स्कैम" in reply or "धोखाधड़ी" in reply
-    assert "1930 पर कॉल करें" in reply
-    assert "30 दिनों के भीतर चक्षु" in reply
-    assert "बैंक के आधिकारिक ऐप" in reply
-    assert "यूपीआई ऐप में करें" in reply
+    assert "Scam ho sakta hai" in reply
+    assert "1930 par call karein" in reply
+    assert "30 din ke andar Chakshu" in reply
+    assert "bank ki official app" in reply
+    assert "Apni UPI app mein fraud ki report karein" in reply
 
 
 def test_telegram_expired_offer_keeps_the_vote_without_enabling_sharing(telegram, monkeypatch):
@@ -587,7 +587,7 @@ def test_vote_can_be_retried_after_storage_failure(telegram, monkeypatch, caplog
 def test_typing_is_sent_before_detection_and_without_message_text(telegram):
     client, provider = telegram
 
-    async def assess(_message):
+    async def assess(_message, _language):
         bot.telegram_request.assert_called_once_with(
             "test-bot-token", "sendChatAction", {"chat_id": CHAT_ID, "action": "typing"},
         )

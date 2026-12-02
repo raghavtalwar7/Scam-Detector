@@ -4,6 +4,7 @@ from urllib.parse import urlsplit
 
 from app.detector.contract import Evidence, Tactic
 from app.detector.india import (
+    INDIA_BANK_NAMES,
     INDIA_BRAND_NAMES,
     INDIA_BRANDS,
     INDIA_LOOKALIKES,
@@ -393,7 +394,7 @@ def matches_domain(host: str, domain: str) -> bool:
 
 
 def is_official_india_host(host: str) -> bool:
-    if matches_domain(host, "amazonaws.com") or matches_domain(host, "amzn.to"):
+    if any(matches_domain(host, domain) for domain in ("amazonaws.com", "amzn.to", "gpay.app.goo.gl")):
         return False  # These hosts can route to content chosen by other people.
     return host.endswith((".gov.in", ".bank.in")) or any(
         matches_domain(host, domain) for domains in INDIA_BRANDS.values() for domain in domains
@@ -416,7 +417,7 @@ def is_official_route(text: str) -> bool:
 
 
 CARD_BLOCK_NOTICE = re.compile(
-    r"(?P<bank>SBI|HDFC|ICICI)(?: Bank)?:\s*Your (?:credit |debit )?card "
+    rf"(?P<bank>{INDIA_BANK_NAMES})(?: Bank)?:\s*Your (?:credit |debit )?card "
     r"(?:was|has been) (?:blocked|locked) (?:after|because) you reported it (?:lost|stolen)"
     r"(?:\.\s*For help, visit (?P<link>\S+))?\.?",
     re.IGNORECASE,
@@ -438,9 +439,8 @@ def routine_india_bank_notice(message: str) -> bool:
         return False
     parsed = split_url(with_url_scheme(address))
     host = (parsed.hostname or "").rstrip(".")
-    return not (parsed.query or parsed.fragment) and any(
-        matches_domain(host, domain) for domain in INDIA_BRANDS[notice["bank"].upper()]
-    )
+    official = next(domains for brand, domains in INDIA_BRANDS.items() if brand.casefold() == notice["bank"].casefold())
+    return not (parsed.query or parsed.fragment) and any(matches_domain(host, domain) for domain in official)
 
 
 def official_address_reference(message: str, start: int, end: int) -> bool:

@@ -11,8 +11,12 @@ INDIA_BRANDS = {
     "SBI": ("sbi.bank.in", "sbi.co.in", "onlinesbi.sbi", "onlinesbi.com", "sbicard.com"),
     "HDFC": ("hdfc.bank.in", "hdfcbank.com", "hdfc.com", "hdfcsec.com", "hdfclife.com"),
     "ICICI": ("icici.bank.in", "icicibank.com", "icicidirect.com", "iciciprulife.com", "icicilombard.com"),
+    "Axis": ("axis.bank.in", "axisbank.bank.in", "axisbank.com", "axisbank.co.in", "digital.axisbankmail.bank.in"),
+    "Kotak": ("kotak.bank.in", "kotak.com", "kotaksecurities.com"),
+    "PNB": ("pnb.bank.in", "pnbindia.in"),
     "Paytm": ("paytm.com", "paytm.bank.in", "paytmbank.com", "paytmmoney.com"),
     "PhonePe": ("phonepe.com",),
+    "Google Pay": ("pay.google.com", "support.google.com", "gpay.app.goo.gl"),
     "Amazon": (
         "amazon.in", "amazon.com", "amazon.co.uk", "amazon.de", "amazon.fr", "amazon.es", "amazon.nl",
         "amazon.com.br", "amazon.ca", "amazon.com.au", "amazon.it", "amazon.co.jp", "amazon.ae",
@@ -20,18 +24,43 @@ INDIA_BRANDS = {
         "amazon.eg", "amazon.com.be", "amazon.ie", "amazon.co.za", "amazon.co.nz",
         "amzn.to", "amzn.in", "amazonaws.com", "amazonpay.com", "amazon.jobs",
     ),
+    "Flipkart": ("flipkart.com", "flixcart.com"),
+    "Jio": ("jio.com",),
+    "Airtel": ("airtel.in", "airtel.com"),
     "India Post": ("indiapost.gov.in", "ippbonline.bank.in", "ippbonline.com"),
+    "DTDC": ("dtdc.com",),
+    "Delhivery": ("delhivery.com",),
+    "Blue Dart": ("bluedart.com",),
 }
-INDIA_BRAND_NAMES = {"India Post": ("indiapost", "india-post"), "SBI": ("sbi", "onlinesbi", "statebankofindia")}
+INDIA_BRAND_NAMES = {
+    "Axis": ("axisbank", "axis-bank"),
+    "Blue Dart": ("bluedart", "blue-dart"),
+    "Google Pay": ("googlepay", "google-pay", "gpay"),
+    "India Post": ("indiapost", "india-post"),
+    "Kotak": ("kotak", "kotakmahindra"),
+    "PNB": ("pnb", "pnbindia", "punjabnationalbank", "punjab-national-bank"),
+    "SBI": ("sbi", "onlinesbi", "statebankofindia"),
+}
 INDIA_LOOKALIKES = {
     "sb1": "sbi.bank.in",
     "hdfcbnak": "hdfc.bank.in",
     "icic1": "icici.bank.in",
+    "ax1sbank": "axis.bank.in",
+    "k0tak": "kotak.bank.in",
+    "pnblndia": "pnb.bank.in",
     "paytrn": "paytm.com",
     "phonep3": "phonepe.com",
+    "g00glepay": "pay.google.com",
     "amaz0n": "amazon.in",
+    "f1ipkart": "flipkart.com",
+    "ji0": "jio.com",
+    "airte1": "airtel.in",
     "indiap0st": "indiapost.gov.in",
+    "dtdc-tr4ck": "dtdc.com",
+    "delh1very": "delhivery.com",
+    "b1uedart": "bluedart.com",
 }
+INDIA_BANK_NAMES = r"SBI|HDFC|ICICI|Axis|Kotak|PNB"
 INDIA_MOBILE = r"\+91[ -]?[6-9][0-9]{4}[ -]?[0-9]{5}"
 RUPEES = r"(?:₹\s*|(?:INR|Rs\.?)\s*)(?:\d{1,2}(?:,\d{2})+,\d{3}|\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?(?!\d|[.,]\d)"
 INDIA_PHONE = re.compile(rf"(?<![\w+]){INDIA_MOBILE}(?!\w|[ -]\d)")
@@ -99,7 +128,7 @@ ACCOUNT_THREAT = (
     r"band ho (?:jayega|jaega|jayegi|jaegi)|band kar diya jayega|band hoga)\b|बंद|ब्लॉक|निलंबित|समाप्त"
 )
 KYC_ACTION = r"\b(?:(?:update|verify|complete|renew|re.?do)\s+(?:your\s+)?KYC|KYC (?:update|verify|renew) (?:karo|karein?))\b|केवाईसी (?:अपडेट करें|पूरी करें)"
-PARCEL = r"\b(?:parcel|customs|courier|shipment|India Post|package|AWB)\b|पार्सल|कूरियर"
+PARCEL = r"\b(?:parcel|customs|courier|shipment|India Post|DTDC|Delhivery|Blue ?Dart|package|AWB)\b|पार्सल|कूरियर"
 HOLD = (
     r"\b(?:hold|held|release[ds]?|clearance|seized|stuck|redelivery|undeliver\w*|"
     r"return(?:ed)? to sender|couldn['’]t deliver|missed delivery|ruk gaya|rok diya|delivery missed)\b|रोका|अटका|छुड़ाने"
@@ -147,7 +176,7 @@ def pattern(
 
 
 PATTERNS = (
-    pattern("upi_collect", r"\b(?:UPI|PhonePe|Paytm|BHIM|collect request)\b|यूपीआई", RECEIVE,
+    pattern("upi_collect", r"\b(?:UPI|PhonePe|Paytm|Google Pay|GPay|BHIM|collect request)\b|यूपीआई", RECEIVE,
             rf"{APPROVE}|{PIN_ACTION}", "payment_request", "This asks you to approve a payment or use a PIN to receive money."),
     pattern("kyc_threat", KYC, ACCOUNT_THREAT, rf"{PIN_ACTION}|{PHONE_ROUTE.pattern}|{ROUTE}",
             "sensitive_information_request", "The sender uses a KYC or account threat to get you to act."),
@@ -172,7 +201,7 @@ PATTERNS = (
             "reward", "The investment offer promises a sure profit to get you to act."),
 )
 SECRET = re.compile(PIN_ACTION, re.IGNORECASE)
-BANK_CONTEXT = re.compile(rf"{KYC}|\b(?:UPI|bank|SBI|HDFC|ICICI|Paytm|PhonePe)\b|बैंक", re.IGNORECASE)
+BANK_CONTEXT = re.compile(rf"{KYC}|\b(?:UPI|bank|{INDIA_BANK_NAMES}|Paytm|PhonePe|Google Pay|GPay)\b|बैंक", re.IGNORECASE)
 OWN_APP = re.compile(
     r"^(?:\s+(?:only\s+)?(?:in|on|through)\s+(?:(?:your|the|our)\s+)?(?:official\s+)?"
     r"(?:(?:SBI|HDFC|ICICI|Paytm|PhonePe|bank|UPI)\s+)?app)\b",
@@ -185,7 +214,10 @@ PAY_AT_DELIVERY = re.compile(
 )
 
 
-OTP_BRAND = r"(?:SBI|State Bank of India|HDFC(?: Bank)?|ICICI(?: Bank)?|PhonePe|Paytm|Amazon(?: India)?|IPPB)"
+OTP_BRAND = (
+    rf"(?:(?:{INDIA_BANK_NAMES})(?: Bank)?|State Bank of India|Punjab National Bank|"
+    r"PhonePe|Paytm|Google Pay|Amazon(?: India)?|Flipkart|IPPB)"
+)
 OTP_TERM = r"(?:OTP|one[- ]time (?:code|password)|login code|verification code)"
 OTP_PURPOSE = (
     rf"(?:for\s+(?:(?:your|a|an)\s+)?(?:login|(?:mobile |online )?sign[- ]?in|device verification|"
@@ -215,11 +247,10 @@ OTP_FOLLOWUP = re.compile(
 
 
 NOTICE_BREAK = re.compile(r"(?<!\bRs\.)(?<=[.!?।])\s+|[\r\n]+", re.IGNORECASE)
-BANK_NAME = r"(?:SBI|HDFC|ICICI)"
 ACCOUNT_END = r"(?:ending\s+)?[X*•]{0,6}\d{3,6}"
 TRANSFER_RAIL = r"(?:(?:via|by) (?:UPI|IMPS|NEFT|RTGS))"
 TRANSACTION_NOTICE = re.compile(
-    rf"(?P<bank>{BANK_NAME})(?: Bank)?(?: alert)?:\s*(?:"
+    rf"(?P<bank>{INDIA_BANK_NAMES})(?: Bank)?(?: alert)?:\s*(?:"
     rf"(?:a/c|acct|account)\s+{ACCOUNT_END}\s+(?:debited|credited)(?: (?:by|with))?\s+{RUPEES}"
     rf"|{RUPEES}\s+(?:debited|credited|spent)\s+(?:from|to|on)\s+(?:card|account)\s+{ACCOUNT_END}"
     r"(?: at (?:a |the )?(?:grocery store|supermarket|restaurant|shop|fuel station|(?-i:[A-Z0-9][A-Z0-9 &-]{0,28})))?"
@@ -227,7 +258,7 @@ TRANSACTION_NOTICE = re.compile(
     re.IGNORECASE,
 )
 HINGLISH_NOTICE = re.compile(
-    rf"Aapke (?P<bank>{BANK_NAME}) account (?:mein|me) {RUPEES} (?:credit|debit) (?:hue|hua|hui)",
+    rf"Aapke (?P<bank>{INDIA_BANK_NAMES}) account (?:mein|me) {RUPEES} (?:credit|debit) (?:hue|hua|hui)",
     re.IGNORECASE,
 )
 TRANSACTION_FOLLOWUP = re.compile(

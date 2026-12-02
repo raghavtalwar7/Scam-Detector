@@ -1,4 +1,6 @@
-"""Offline copy for Spanish, French, German, Portuguese, Hindi and Dutch."""
+"""Offline reply copy, keyed by the original English text."""
+
+from app.detector.regional_translations import REGIONAL_TRANSLATIONS
 
 _ROWS = (
     ("A +1 900 number can charge extra for calls.", "Llamar a un número +1 900 puede tener un coste adicional.", "Appeler un numéro +1 900 peut entraîner des frais supplémentaires.", "Anrufe bei einer +1-900-Nummer können extra kosten.", "Ligar para um número +1 900 pode ter um custo adicional.", "+1 900 नंबर पर फ़ोन करने का अतिरिक्त शुल्क लग सकता है।", "Bellen naar een +1 900-nummer kan extra kosten."),
@@ -115,3 +117,4 @@ TRANSLATIONS = {
     code: {row[0]: row[column] for row in _ROWS}
     for column, code in enumerate(("es", "fr", "de", "pt", "hi", "nl"), start=1)
 }
+TRANSLATIONS.update(REGIONAL_TRANSLATIONS)

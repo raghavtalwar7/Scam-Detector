@@ -180,7 +180,7 @@ def test_eval_retries_transient_failures_then_falls_back(tmp_path, monkeypatch, 
     assert primary.await_count == 3
     assert waits == [4.0, 8.0]
     if fallback_available:
-        fallback.assert_awaited_once_with("Hello")
+        fallback.assert_awaited_once_with("Hello", "en")
         assert prediction == run_eval.Prediction("likely_safe", 0.0, "used")
     else:
         fallback.assert_not_awaited()
@@ -256,7 +256,7 @@ def test_eval_waits_when_all_providers_are_rate_limited(tmp_path, monkeypatch, f
     assert [call.args[0] for call in provider.await_args_list] == ["Hello", "Hi"]
     assert waits == [30.0]
     if fallback is not None:
-        fallback.assert_awaited_once_with("Hello")
+        fallback.assert_awaited_once_with("Hello", "en")
     assert asyncio.run(run_eval.evaluate(examples, assessor, cache)) == predictions
     assert provider.await_count == 2
 
@@ -367,6 +367,6 @@ def test_cli_source_filter_checks_only_the_requested_source(tmp_path, monkeypatc
     monkeypatch.setattr(run_eval, "load_dotenv", lambda _path: None)
     args = ["--data", str(dataset), "--out", str(report), "--cache", str(cache), "--mode", "hybrid"]
     assert run_eval.main([*args, "--source", "synthetic-india", "--limit", "2"]) == 0
-    provider.assert_awaited_once_with("Indian fixture")
+    provider.assert_awaited_once_with("Indian fixture", "en")
     assert "Rows evaluated 1" in report.read_text(encoding="utf-8")
     assert "Source · `synthetic-india`" in report.read_text(encoding="utf-8")

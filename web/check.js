@@ -449,7 +449,7 @@ function showResult(message, data, fromScreenshot) {
   const heading = byId("verdict");
   const { label: englishLabel, icon } = verdicts[data.verdict];
   conversationLanguage = data.language ?? "en";
-  result.lang = conversationLanguage;
+  result.lang = conversationLanguage === "hinglish" ? "hi-Latn" : conversationLanguage;
   resultLabels = data.labels ?? {};
   const label = resultText(englishLabel);
   const score = Math.round(data.score * 100);
