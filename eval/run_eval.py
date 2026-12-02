@@ -121,8 +121,8 @@ def read_examples(path: Path, limit: int | None = None) -> list[Example]:
             if not TAG.fullmatch(scam_type):
                 raise DatasetError(f"CSV line {line} requires a scam type slug.")
             prefix, _, name = source.partition(":")
-            if source not in {"synthetic", "user-feedback"} and not (prefix == "public" and TAG.fullmatch(name)):
-                raise DatasetError(f"CSV line {line} requires source public:<dataset>, synthetic or user-feedback.")
+            if source not in {"synthetic", "synthetic-india", "user-feedback"} and not (prefix == "public" and TAG.fullmatch(name)):
+                raise DatasetError(f"CSV line {line} requires source public:<dataset>, synthetic, synthetic-india or user-feedback.")
             try:
                 request = CheckRequest(message=row[message_column], sender=row.get("sender") or None)
             except ValidationError:
@@ -358,11 +358,12 @@ def main(argv: list[str] | None = None) -> int:
         description=__doc__,
         epilog=(
             "CSV columns are text, label (scam or legitimate), type (a slug), "
-            "source (public:<dataset>, synthetic or user-feedback), and optional sender. "
+            "source (public:<dataset>, synthetic, synthetic-india or user-feedback), and optional sender. "
             "The aliases message and scam_type are also accepted."
         ),
     )
     parser.add_argument("--data", type=Path, default=DEFAULT_DATA, help="Labelled CSV")
+    parser.add_argument("--source", help="Only evaluate rows with this exact source tag")
     parser.add_argument("--out", type=Path, default=DEFAULT_REPORT, help="Markdown report")
     parser.add_argument("--cache", type=Path, default=DEFAULT_CACHE, help="SQLite prediction cache")
     parser.add_argument("--mode", choices=get_args(Mode), default="hybrid", help="Scoring mode (default: hybrid)")
@@ -381,7 +382,13 @@ def main(argv: list[str] | None = None) -> int:
     if len({path.resolve() for path in (args.data, args.out, args.cache)}) != 3:
         parser.error("--data, --out and --cache must be distinct paths.")
     try:
-        examples = read_examples(args.data, args.limit)
+        examples = read_examples(args.data)
+        if args.source:
+            examples = [row for row in examples if row.source == args.source]
+            if not examples:
+                raise DatasetError(f"No evaluation rows for source {args.source}.")
+        if args.limit is not None and args.limit < len(examples):
+            examples = stratified_sample(examples, args.limit)
     except FileNotFoundError:
         parser.exit(1, f"Evaluation CSV missing at {args.data}.\n")
     except (DatasetError, csv.Error, UnicodeError, OSError) as error:

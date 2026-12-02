@@ -72,8 +72,15 @@ def test_report_copy_and_opt_in_feedback_in_browser(open_page):
     text = "Pay right now. The private reference number is 12345."
     report = {
         "title": "Report this scam", "text": "I received a message that may be a scam.\n• “Pay right now”",
-        "places": "Where to report in the Netherlands", "bank": "Call your bank using the number on your card.",
-        "links": [{"label": "Fraudehelpdesk", "url": "https://www.fraudehelpdesk.nl/fraude-melden/"}],
+        "places": "Where to report in India",
+        "bank": "Call your bank using the number on your card or in its official app.",
+        "upi": "Report fraud in your UPI app.",
+        "links": [
+            {"label": "cybercrime.gov.in", "url": "https://www.cybercrime.gov.in/",
+             "instruction": "If you lost money or shared card, UPI or bank details, call 1930 immediately or report at"},
+            {"label": "sancharsaathi.gov.in", "url": "https://sancharsaathi.gov.in/",
+             "instruction": "Report suspicious calls, SMS or WhatsApp messages within 30 days through Chakshu at"},
+        ],
     }
     data = {**result("suspicious"), "report": report}
     page.route("**/check", lambda route: route.fulfill(json=data))
@@ -91,7 +98,12 @@ def test_report_copy_and_opt_in_feedback_in_browser(open_page):
     check = page.get_by_role("button", name="Check message")
     check.click()
     page.get_by_text("Report this scam", exact=True).click()
-    expect(page.get_by_role("link", name="Fraudehelpdesk")).to_have_attribute("href", report["links"][0]["url"])
+    for link in report["links"]:
+        expect(page.get_by_role("link", name=link["label"])).to_have_attribute("href", link["url"])
+    expect(page.locator("#report-links")).to_contain_text("call 1930 immediately")
+    expect(page.locator("#report-links")).to_contain_text("within 30 days through Chakshu")
+    expect(page.locator("#report-links")).to_contain_text("official app")
+    expect(page.locator("#report-links")).to_contain_text("Report fraud in your UPI app.")
     page.get_by_role("button", name="Copy report").click()
     expect(page.locator("#report-status")).to_have_text("Report copied.")
     assert page.evaluate("window.copiedReport") == report["text"]
@@ -420,7 +432,7 @@ def test_share_contains_only_the_summary_and_handles_blocked_clipboard(open_page
 @pytest.mark.parametrize("motion", ["no-preference", "reduce"])
 def test_example_checking_and_result_motion(open_page, motion):
     page, expect = open_page(viewport={"width": 390, "height": 700}, reduced_motion=motion)
-    for name, prefix in [("Parcel scam", "PostNL"), ("“Hi Mum” scam", "Hi Mum"), ("Normal message", "Dinner")]:
+    for name, prefix in [("Parcel scam", "India Post"), ("UPI scam", "PhonePe"), ("Bank alert", "SBI")]:
         page.get_by_role("button", name=name).click()
         expect(page.get_by_label("Paste the message")).to_have_value(re.compile("^" + prefix))
         expect(page.locator("#example-status")).to_contain_text("example added")

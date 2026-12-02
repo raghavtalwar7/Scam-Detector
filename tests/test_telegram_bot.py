@@ -122,7 +122,8 @@ def test_non_text_and_start_explain_how_to_send_text(telegram, message):
     client, provider = telegram
     reply = deliver(client, **message)
     assert "Forward a text message, paste it here" in reply
-    assert "Try this example" in reply
+    assert "Try this example: India Post" in reply
+    assert "₹49" in reply
     assert "An AI service may receive your text or image." in reply
     bot.telegram_request.assert_not_called()
     provider.assert_not_awaited()
@@ -510,8 +511,8 @@ def test_telegram_share_is_separate_and_anonymous(telegram, caplog):
     message = "Go to https://paypa1.com/. Call +31 (0)6 12 34 56 78 or email person+test@example.nl."
     initial = deliver_reply(client, text=message)
     assert "Share this message anonymously to improve the checker?" in initial["text"]
-    assert "https://www.fraudehelpdesk.nl/fraude-melden/" in initial["text"]
-    assert "https://www.politie.nl/aangifte-of-melding-doen/overzicht.html" in initial["text"]
+    assert "https://www.cybercrime.gov.in/" in initial["text"]
+    assert "https://sancharsaathi.gov.in/" in initial["text"]
     vote = press_button(client, initial, "👎 Wrong")
     assert not client.app.state.feedback.path.exists()
     voted = {**initial, "reply_markup": vote["reply_markup"]}
@@ -536,12 +537,26 @@ def test_telegram_group_has_no_offer_and_dutch_report_is_localized(telegram):
         text="Antwoord in het Nederlands: Uw pakket blijft liggen. Betaal via https://paypa1.com/.",
     )
     assert "Meld deze oplichting" in initial["text"]
-    assert "Bel je bank via het nummer op je bankpas." in initial["text"]
+    assert "Bel je bank via het nummer op je bankpas of in de officiële app." in initial["text"]
     assert "Dit bericht anoniem delen" not in initial["text"]
     vote = press_button(client, initial, "👍 Klopt")
     assert [button["text"] for row in vote["reply_markup"]["inline_keyboard"] for button in row] == [
         "Wat kun je doen?", "Ik heb al geklikt of betaald", "Melding kopiëren",
     ]
+
+
+def test_hinglish_telegram_report_includes_india_steps_in_hindi(telegram, monkeypatch):
+    client, _ = telegram
+    monkeypatch.setattr(client.app.state, "assessor", Assessor(None))
+    initial = deliver_reply(
+        client, text="PhonePe cashback paane ke liye collect request approve karo. UPI PIN daalo.",
+    )
+    reply = initial["text"]
+    assert "स्कैम" in reply or "धोखाधड़ी" in reply
+    assert "1930 पर कॉल करें" in reply
+    assert "30 दिनों के भीतर चक्षु" in reply
+    assert "बैंक के आधिकारिक ऐप" in reply
+    assert "यूपीआई ऐप में करें" in reply
 
 
 def test_telegram_expired_offer_keeps_the_vote_without_enabling_sharing(telegram, monkeypatch):

@@ -9,9 +9,17 @@ from fastapi.testclient import TestClient
 
 from app import api
 from app.detector.contract import Tactic
+from app.detector.language import LANGUAGES
 from app.detector.llm import Assessor
 from app.detector.merge import merge
-from app.report import scam_report
+from app.report import (
+    REPORT_BANK,
+    REPORT_CHAKSHU,
+    REPORT_CYBERCRIME,
+    REPORT_PLACES,
+    REPORT_UPI,
+    scam_report,
+)
 from eval.run_eval import DatasetError, read_examples
 from scripts.export_feedback_to_eval import export_feedback
 
@@ -48,9 +56,27 @@ def test_report_uses_only_short_exact_phrases(verdict):
     ]
     assert "bankpas" in report.bank
     assert [link.url for link in report.links] == [
-        "https://www.fraudehelpdesk.nl/fraude-melden/",
-        "https://www.politie.nl/aangifte-of-melding-doen/overzicht.html",
+        "https://www.cybercrime.gov.in/",
+        "https://sancharsaathi.gov.in/",
     ]
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_india_reporting_guidance_in_every_web_language(client, language):
+    response = client.post("/check", json={"message": "Go to https://paypa1.com/.", "reply_language": language})
+    assert response.status_code == 200
+    report = response.json()["report"]
+    cybercrime, chakshu = report["links"]
+    assert cybercrime["label"] == "cybercrime.gov.in"
+    assert "1930" in cybercrime["instruction"]
+    assert chakshu["label"] == "sancharsaathi.gov.in"
+    assert "30" in chakshu["instruction"]
+    if language != "en":
+        assert report["places"] != REPORT_PLACES
+        assert report["bank"] != REPORT_BANK
+        assert report["upi"] != REPORT_UPI
+        assert cybercrime["instruction"] != REPORT_CYBERCRIME
+        assert chakshu["instruction"] != REPORT_CHAKSHU
 
 
 def test_web_reports_follow_the_verdict_and_dutch_input(client, monkeypatch):

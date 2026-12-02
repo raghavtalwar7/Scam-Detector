@@ -351,3 +351,22 @@ def test_missing_dataset_preserves_existing_report(tmp_path, capsys):
     assert raised.value.code == 1
     assert report.read_text() == "previous result"
     assert "Evaluation CSV missing" in capsys.readouterr().err
+
+
+def test_cli_source_filter_checks_only_the_requested_source(tmp_path, monkeypatch):
+    dataset = tmp_path / "eval.csv"
+    cache = tmp_path / "cache.sqlite3"
+    report = tmp_path / "india.md"
+    write_csv(dataset, [
+        ("Public fixture", "legitimate", "bank", "public:fixture", ""),
+        ("Original synthetic fixture", "scam", "bank", "synthetic", ""),
+        ("Indian fixture", "legitimate", "upi", "synthetic-india", ""),
+    ])
+    provider = AsyncMock(return_value=RawAssessment(verdict="likely_safe", scam_type="unknown", tactics=[]))
+    monkeypatch.setattr(run_eval, "configured_assessor", lambda **kwargs: Assessor(provider, **kwargs))
+    monkeypatch.setattr(run_eval, "load_dotenv", lambda _path: None)
+    args = ["--data", str(dataset), "--out", str(report), "--cache", str(cache), "--mode", "hybrid"]
+    assert run_eval.main([*args, "--source", "synthetic-india", "--limit", "2"]) == 0
+    provider.assert_awaited_once_with("Indian fixture")
+    assert "Rows evaluated 1" in report.read_text(encoding="utf-8")
+    assert "Source · `synthetic-india`" in report.read_text(encoding="utf-8")

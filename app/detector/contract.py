@@ -36,14 +36,18 @@ class Tactic(BaseModel):
     why: str
 
 
+EvidenceCheck = Literal[
+    "flagged_url", "safe_browsing_clear", "lookalike_domain", "sender_mismatch",
+    "obscured_url", "link_destination", "domain_age", "phone_pattern", "sender_pattern",
+    "payment_request", "urgency", "brand_impersonation", "suspicious_tld",
+    "account_lure", "reward_lure", "secret_handoff", "diverted_payment", "advance_fee", "guaranteed_return",
+    "upi_collect", "kyc_threat", "digital_arrest", "courier_fee", "electricity_threat",
+    "task_scam", "investment_tip",
+]
+
+
 class Evidence(BaseModel):
-    check: Literal[
-        "flagged_url", "safe_browsing_clear", "lookalike_domain", "sender_mismatch",
-        "obscured_url", "link_destination", "domain_age", "phone_pattern", "sender_pattern",
-        "payment_request", "urgency", "brand_impersonation", "suspicious_tld",
-        "account_lure", "reward_lure",
-        "secret_handoff", "diverted_payment", "advance_fee", "guaranteed_return",
-    ]
+    check: EvidenceCheck
     detail: str
 
 

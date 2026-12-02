@@ -1,4 +1,4 @@
-"""Record the README demo using the local app and a fixed parcel scam result."""
+"""Record the README demo using the local, offline India Post example."""
 
 import os
 import re
@@ -17,43 +17,27 @@ ROOT = Path(__file__).resolve().parents[1]
 MEDIA = ROOT / "docs" / "media"
 VIEWPORT = {"width": 1280, "height": 800}
 MAX_GIF_BYTES = 5_000_000
-RESULT = {
-    "verdict": "likely_scam",
-    "score": 0.94,
-    "analysis_source": "llm",
-    "llm_status": "used",
-    "tactics": [
-        {
-            "name": "payment_request",
-            "quote": "Pay the fee",
-            "why": "The message asks you to pay to receive a parcel.",
-        },
-        {
-            "name": "urgency",
-            "quote": "within 24 hours",
-            "why": "The short deadline pressures you to act quickly.",
-        },
-        {
-            "name": "suspicious_link",
-            "quote": "https://postnl-redelivery.example/pay",
-            "why": "The link uses a different domain from the delivery company.",
-        },
-    ],
-    "evidence": [],
-    "next_steps": [
-        "Leave the link unopened and skip the payment.",
-        "Check the delivery in the official PostNL app or on its website.",
-        "Report the message as spam and delete it.",
-    ],
-    "aftermath": ["If you entered card details or paid, call your bank."],
-}
 
 
 @contextmanager
 def local_app(work: Path) -> Iterator[str]:
     log_path = work / "uvicorn.log"
-    env = {**os.environ, "PYTHON_DOTENV_DISABLED": "1", "GUARDIAN_DB_PATH": str(work / "guardians.sqlite3")}
-    command = [sys.executable, "-m", "uvicorn", "app.api:app", "--host", "127.0.0.1", "--port", "0"]
+    env = {
+        **os.environ,
+        "PYTHON_DOTENV_DISABLED": "1",
+        "GEMINI_API_KEY": "",
+        "GROQ_API_KEY": "",
+        "GUARDIAN_DB_PATH": str(work / "guardians.sqlite3"),
+        "FEEDBACK_DB_PATH": str(work / "feedback.sqlite3"),
+    }
+    offline_server = """
+import uvicorn
+from app import api
+
+api.configured_link_inspector = lambda client: None
+uvicorn.run(api.app, host="127.0.0.1", port=0)
+"""
+    command = [sys.executable, "-c", offline_server]
     with log_path.open("wb") as log, subprocess.Popen(
         command, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT
     ) as server:
@@ -72,6 +56,7 @@ def local_app(work: Path) -> Iterator[str]:
         finally:
             if server.poll() is None:
                 server.terminate()
+            server.wait(timeout=10)
 
 
 def record(browser: Browser, url: str, work: Path) -> Path:
@@ -87,14 +72,8 @@ def record(browser: Browser, url: str, work: Path) -> Path:
         page = context.new_page()
         video = page.video
         assert video is not None
-        submitted_messages: list[str] = []
-
         def intercept(route: Route) -> None:
-            request = route.request
-            if request.url == f"{url}/check" and request.method == "POST":
-                submitted_messages.append(request.post_data_json["message"])
-                route.fulfill(json=RESULT)
-            elif request.method == "GET" and request.url.startswith(f"{url}/"):
+            if route.request.url.startswith(f"{url}/"):
                 route.continue_()
             else:
                 route.abort()
@@ -107,13 +86,14 @@ def record(browser: Browser, url: str, work: Path) -> Path:
         parcel.click()
         expect(page.locator("#example-status")).to_have_text("Parcel scam example added.")
         page.wait_for_timeout(700)
-        page.get_by_role("button", name="Check message").click()
+        with page.expect_response(f"{url}/check") as checked:
+            page.get_by_role("button", name="Check message").click()
+        data = checked.value.json()
         expect(page.get_by_role("heading", name="Likely a scam")).to_be_visible()
-        assert len(submitted_messages) == 1
-        assert all(tactic["quote"] in submitted_messages[0] for tactic in RESULT["tactics"])
+        assert all(tactic["quote"] in page.locator("#message").input_value() for tactic in data["tactics"])
 
         result = page.locator("#result")
-        expect(result.locator("mark")).to_have_count(len(RESULT["tactics"]))
+        expect(result.locator("mark")).to_have_count(3)
         result.evaluate(
             """card => Promise.all(card.getAnimations({subtree: true})
                 .map(animation => animation.finished))"""
@@ -124,7 +104,11 @@ def record(browser: Browser, url: str, work: Path) -> Path:
 
         advice = page.locator("#advice")
         advice.evaluate("el => el.scrollIntoView({block: 'center', behavior: 'smooth'})")
-        expect(advice.get_by_text(RESULT["next_steps"][0])).to_be_in_viewport()
+        expect(advice.locator("li").first).to_be_in_viewport()
+        page.wait_for_timeout(1450)
+        page.get_by_text("Report this scam", exact=True).click()
+        page.locator("#report-places").scroll_into_view_if_needed()
+        expect(page.get_by_role("link", name="cybercrime.gov.in")).to_be_in_viewport()
         page.wait_for_timeout(1450)
         screenshot_tab = page.get_by_role("tab", name="Screenshot", exact=True)
         screenshot_tab.evaluate("el => el.scrollIntoView({block: 'center', behavior: 'smooth'})")

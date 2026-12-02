@@ -11,4 +11,4 @@ python -m playwright install chromium
 python scripts/record_demo.py
 ```
 
-The script serves the app on a temporary local port, supplies a fixed result for the built-in parcel example, and blocks external browser requests. It captures the page at 1280×800 and exports a 1024×640 GIF at 12 fps. It replaces `docs/media/demo.gif` and `docs/media/result.png` after checking the GIF size.
+The script serves the app on a temporary local port, runs the built-in India Post example through local rules, and shows the reporting guide. It blocks external requests. It captures the page at 1280×800 and exports a 1024×640 GIF at 12 fps. It replaces `docs/media/demo.gif` and `docs/media/result.png` after checking the GIF size.

@@ -131,10 +131,13 @@ def format_reply(result: CheckResponse) -> str:
 
 
 def format_report(report: ScamReport) -> str:
-    links = "\n".join(f'• <a href="{link.url}">{escape(link.label)}</a>' for link in report.links)
+    links = "\n".join(
+        f'• {escape(link.instruction)} <a href="{link.url}">{escape(link.label)}</a>.'
+        for link in report.links
+    )
     return (
         f"\n\n<b>{escape(report.title)}</b>\n<pre>{escape(report.text)}</pre>"
-        f"\n<b>{escape(report.places)}</b>\n{links}\n• {escape(report.bank)}"
+        f"\n<b>{escape(report.places)}</b>\n{links}\n• {escape(report.bank)}\n• {escape(report.upi)}"
     )
 
 
