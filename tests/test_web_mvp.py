@@ -31,6 +31,8 @@ def test_live_routes(client_and_provider):
 
     page = client.get("/")
     assert page.status_code == 200
+    head = page.text.split("</head>", 1)[0]
+    assert '<meta name="google-site-verification" content="' in head
     assert 'id="check-form"' in page.text
     assert 'id="theme-toggle"' in page.text
     assert 'id="status" role="status"' in page.text
