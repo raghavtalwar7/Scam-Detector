@@ -10,14 +10,15 @@ Second Look checks messages for signs of a scam, explains what it found, and sug
 
 ## Results
 
-The hybrid evaluation covers **460 labelled messages** from public datasets (300) and generated examples (160). The detector used rules and an LLM on 459 messages. One legitimate synthetic message used local rules and received no warning. [Full hybrid report](eval/reports/latest.md)
+The latest evaluation tested rules and AI on **621 labelled messages** from public datasets (300) and generated examples (321). The detector used AI on 619 messages and fell back to local rules on two. The results below include both fallbacks. [Full hybrid report](eval/reports/latest.md)
 
 | Hybrid evaluation group | Likely-scam precision | Likely-scam recall | Warning precision | Warning recall |
 | --- | ---: | ---: | ---: | ---: |
-| Public datasets (300) | 100.00% | 64.00% | 97.97% | 96.67% |
-| Synthetic examples with LLM assessment (159) | 96.10% | 74.00% | 79.84% | 99.00% |
+| Public datasets (300) | 100.00% | 62.00% | 99.32% | 98.00% |
+| Original synthetic set (170) | 100.00% | 87.74% | 94.64% | 100.00% |
+| Synthetic India set (151) | 100.00% | 81.73% | 97.20% | 100.00% |
 
-Warnings include both “suspicious” and “likely a scam”. Synthetic results describe performance on generated examples.
+Warnings include both “suspicious” and “likely a scam”. On the public datasets, the detector warned on 147 of 150 scams and 1 of 150 legitimate messages. Synthetic results describe performance on generated examples.
 
 ### Separate rules-only and India evaluations
 
