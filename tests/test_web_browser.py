@@ -139,7 +139,7 @@ def test_keyboard_check_announces_wait_and_renders_exact_phrases(open_page):
     page.keyboard.press("Tab")
     expect(page.get_by_role("link", name="cybercrime.gov.in", exact=True)).to_be_focused()
     page.keyboard.press("Tab")
-    expect(page.get_by_role("link", name="300 public", exact=False)).to_be_focused()
+    expect(page.get_by_role("link", name="See test results", exact=True)).to_be_focused()
     page.keyboard.press("Tab")
     expect(page.get_by_role("tab", name="Paste text")).to_be_focused()
     page.keyboard.press("Tab")

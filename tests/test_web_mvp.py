@@ -44,8 +44,9 @@ def test_live_routes(client_and_provider):
     assert 'id="screenshot" type="file"' in page.text
     assert 'role="tablist"' in page.text
     assert 'id="score-meter" role="meter"' in page.text
-    assert "Tested on 460 messages" in page.text
-    assert "300 public · 160 synthetic" in page.text
+    assert "Rules and AI tested on 621 messages" in page.text
+    assert "300 from public datasets · 321 written for testing" in page.text
+    assert 'href="https://github.com/raghavtalwar7/Scam-Detector#results">See test results</a>' in page.text
     assert "UPI, KYC, courier, job, and “digital arrest” scams." in page.text
     assert 'href="tel:1930"' in page.text
     assert 'href="https://cybercrime.gov.in/"' in page.text
