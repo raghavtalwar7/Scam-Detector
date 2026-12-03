@@ -63,6 +63,17 @@ def test_live_routes(client_and_provider):
     provider.assert_not_awaited()
 
 
+def test_homepage_serves_tab_logo(client_and_provider):
+    client, _ = client_and_provider
+    head = client.get("/").text.split("</head>", 1)[0]
+    assert '<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">' in head
+
+    icon = client.get("/static/favicon.svg")
+    assert icon.status_code == 200
+    assert icon.headers["content-type"] == "image/svg+xml"
+    assert icon.text.startswith('<svg xmlns="http://www.w3.org/2000/svg"')
+
+
 def test_family_scam_grounds_highlights_and_caches_assessment(client_and_provider):
     client, provider = client_and_provider
     message = "Hi Mum, new number! Please transfer £480 to my new account by 6."
